@@ -16,6 +16,12 @@ The H5 builder (``build_how2sign_h5.py``) adds velocity/acceleration and slices
 the official realigned CSVs.  Existing caches with the same target_fps are
 skipped, so the extraction is resumable.
 
+Power-loss safety: each cache is written to a temporary file, synced, and then
+atomically renamed into place.  On restart, only caches that load, match the
+time grid and expected frame count, and contain finite values are skipped;
+anything else is re-extracted.  Stale ``*.tmp.npz`` files are ignored and can
+be deleted after confirming no extraction process is running.
+
 Usage:
   python extract_how2sign_poses.py \
     --data-dir D:/how-to-sign \
@@ -45,20 +51,43 @@ from how2sign_data import (  # noqa: E402
     DEFAULT_TARGET_FPS,
     SPLITS,
     cache_filename,
+    expected_target_frames,
     read_realigned_csv,
     source_frame_for_target,
 )
 
 
 def _cache_ok(path: Path, target_fps: float) -> bool:
+    """Return True only for a complete, shape-consistent per-video cache.
+
+    Caches are written to a temporary file and then atomically moved into
+    place, so a power loss can at worst leave a ``*.tmp.npz`` file behind; that
+    file is ignored.  This check additionally rejects a damaged/partial cache
+    (wrong shape, non-finite values, wrong sampling grid, or wrong frame count)
+    so a restarted run re-extracts that video instead of trusting it.
+    """
     if not path.is_file():
         return False
     try:
         with np.load(path, allow_pickle=False) as cached:
-            return (
-                "landmarks" in cached
-                and abs(float(cached["target_fps"]) - float(target_fps)) < 1e-6
-            )
+            if "landmarks" not in cached or "target_fps" not in cached:
+                return False
+            if abs(float(cached["target_fps"]) - float(target_fps)) > 1e-6:
+                return False
+            landmarks = cached["landmarks"]
+            if landmarks.ndim != 2 or landmarks.shape[1] != 543 or landmarks.shape[0] < 2:
+                return False
+            if not np.isfinite(landmarks).all():
+                return False
+            if "source_fps" in cached and "source_frames" in cached:
+                expected = expected_target_frames(
+                    int(cached["source_frames"]),
+                    float(cached["source_fps"]),
+                    float(cached["target_fps"]),
+                )
+                if expected != int(landmarks.shape[0]):
+                    return False
+            return True
     except Exception:
         return False
 
@@ -157,6 +186,10 @@ def extract_one(task: tuple) -> dict:
         target_fps=np.float32(target_fps),
         source_frames=np.int64(source_frames),
     )
+    # Flush the compressed file before the atomic rename so a power loss leaves
+    # either a complete cache or no cache, not a fully named but half-written one.
+    with open(tmp_path, "rb") as handle:
+        os.fsync(handle.fileno())
     os.replace(tmp_path, cache_path)
     return {
         "video_name": video_name,
@@ -193,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="MediaPipe Holistic complexity (default: 1)")
     parser.add_argument("--overwrite", action="store_true",
                         help="Re-extract even if a matching cache exists")
+    parser.add_argument("--check-only", action="store_true",
+                        help="Validate caches for the selected videos and exit; 0 if all complete")
     parser.add_argument("--max-videos", type=int, default=None,
                         help="Extract at most this many videos per selected split")
     parser.add_argument("--video-names", nargs="+", default=None,
@@ -246,6 +281,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if not selected:
         raise SystemExit("no videos selected")
+
+    if args.check_only:
+        missing = [name for name in selected if not _cache_ok(cache_dir / cache_filename(name), args.target_fps)]
+        complete = len(selected) - len(missing)
+        print(
+            f"cache check: {complete}/{len(selected)} valid"
+            + (f"; {len(missing)} missing/invalid" if missing else ""),
+            flush=True,
+        )
+        for name in missing[:20]:
+            print(f"  missing/invalid: {name}", flush=True)
+        if len(missing) > 20:
+            print(f"  ... and {len(missing) - 20} more", flush=True)
+        return 0 if not missing else 1
 
     tasks = [
         (

@@ -107,6 +107,23 @@ def time_to_frame(seconds: float, target_fps: float = DEFAULT_TARGET_FPS) -> int
     return int(math.floor(float(seconds) * float(target_fps) + 0.5))
 
 
+def expected_target_frames(
+    n_source_frames: int, source_fps: float, target_fps: float,
+) -> int:
+    """Number of output frames the time-grid sampler produces for a source video.
+
+    This is the count of target indices ``k >= 0`` for which
+    ``source_frame_for_target(k, source_fps, target_fps) < n_source_frames``.
+    It is used to validate a cached video after an interrupted run.
+    """
+    if n_source_frames <= 0:
+        return 0
+    if source_fps <= 0 or target_fps <= 0:
+        raise ValueError("source_fps and target_fps must be positive")
+    # k * source_fps / target_fps + 0.5 < n_source_frames
+    return max(0, int(math.ceil((float(n_source_frames) - 0.5) * float(target_fps) / float(source_fps))))
+
+
 def slice_clip(
     poses: np.ndarray,
     start_s: float,

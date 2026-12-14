@@ -10,9 +10,11 @@ import pytest
 h5py = pytest.importorskip("h5py")
 
 from build_how2sign_h5 import build  # noqa: E402
+from extract_how2sign_poses import _cache_ok  # noqa: E402
 from how2sign_data import (  # noqa: E402
     add_motion_features,
     clean_text,
+    expected_target_frames,
     group_by_video,
     read_realigned_csv,
     slice_clip,
@@ -44,15 +46,17 @@ def _rows_for(video_id, video_name, segments):
     return rows
 
 
-def _write_cache(path, n_frames, target_fps=15.0):
+def _write_cache(path, n_frames, target_fps=15.0, source_fps=24.0, source_frames=None):
     rng = np.random.RandomState(0)
     landmarks = rng.randn(n_frames, 543).astype(np.float32)
+    if source_frames is None:
+        source_frames = int(round(n_frames * source_fps / target_fps))
     np.savez_compressed(
         path,
         landmarks=landmarks,
-        source_fps=np.float32(24.0),
+        source_fps=np.float32(source_fps),
         target_fps=np.float32(target_fps),
-        source_frames=np.int64(n_frames),
+        source_frames=np.int64(source_frames),
     )
 
 
@@ -105,6 +109,62 @@ class TestSharedHelpers:
         assert list(group_by_video(rows)) == ["a", "b"]
         assert len(group_by_video(rows)["a"]) == 2
         assert clean_text("  hi\tthere\n") == "hi there"
+
+    @pytest.mark.parametrize("source_fps", [24.0, 25.0, 29.97, 30.0])
+    def test_expected_target_frames_matches_brute_force(self, source_fps):
+        for n_source in (1, 2, 24, 25, 100, 1761):
+            expected = 0
+            while source_frame_for_target(expected, source_fps, 15.0) < n_source:
+                expected += 1
+            assert expected_target_frames(n_source, source_fps, 15.0) == expected
+
+    def test_cache_validation_accepts_valid_cache_and_rejects_damage(self, tmp_path):
+        good = tmp_path / "good.npz"
+        _write_cache(good, n_frames=30)
+        assert _cache_ok(good, 15.0) is True
+
+        # wrong target fps
+        wrong_fps = tmp_path / "wrong_fps.npz"
+        _write_cache(wrong_fps, n_frames=30, target_fps=12.0)
+        assert _cache_ok(wrong_fps, 15.0) is False
+
+        # frame count does not match the time grid for the recorded source
+        wrong_count = tmp_path / "wrong_count.npz"
+        _write_cache(wrong_count, n_frames=30, source_frames=100)
+        assert _cache_ok(wrong_count, 15.0) is False
+
+        # wrong feature width
+        rng = np.random.RandomState(0)
+        bad_shape = tmp_path / "bad_shape.npz"
+        np.savez_compressed(
+            bad_shape,
+            landmarks=rng.randn(30, 542).astype(np.float32),
+            source_fps=np.float32(24.0),
+            target_fps=np.float32(15.0),
+            source_frames=np.int64(48),
+        )
+        assert _cache_ok(bad_shape, 15.0) is False
+
+        # non-finite values
+        bad_values = tmp_path / "bad_values.npz"
+        arr = np.zeros((30, 543), dtype=np.float32)
+        arr[0, 0] = np.nan
+        np.savez_compressed(
+            bad_values,
+            landmarks=arr,
+            source_fps=np.float32(24.0),
+            target_fps=np.float32(15.0),
+            source_frames=np.int64(48),
+        )
+        assert _cache_ok(bad_values, 15.0) is False
+
+        # truncated / corrupt file
+        corrupt = tmp_path / "corrupt.npz"
+        corrupt.write_bytes(b"PK\x03\x04 not a complete npz")
+        assert _cache_ok(corrupt, 15.0) is False
+
+        # missing file
+        assert _cache_ok(tmp_path / "missing.npz", 15.0) is False
 
 
 class TestBuildHow2SignH5:
