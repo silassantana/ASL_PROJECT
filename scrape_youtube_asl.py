@@ -61,13 +61,13 @@ FACE_KEY_INDICES = [
 ]
 
 
-def create_holistic():
+def create_holistic(model_complexity: int = 1):
     import mediapipe as mp
     class Holistic:
         def __init__(self):
             self.h = mp.solutions.holistic.Holistic(
                 static_image_mode=False,
-                model_complexity=1,
+                model_complexity=model_complexity,
                 smooth_landmarks=True,
             )
         def process(self, rgb):
