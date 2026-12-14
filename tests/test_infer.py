@@ -153,6 +153,35 @@ class TestDecode:
 
 
 # ---------------------------------------------------------------------------
+# Feature normalisation
+# ---------------------------------------------------------------------------
+
+class TestNormalization:
+    def test_normalize_poses_applies_mean_std_and_clips(self, infer):
+        poses = np.full((3, POSE_DIM), 3.0, dtype=np.float32)
+        normalization = {
+            "mean": [1.0] * POSE_DIM,
+            "std": [2.0] * POSE_DIM,
+        }
+        out = infer.normalize_poses(poses, normalization)
+        assert out.shape == poses.shape
+        assert np.allclose(out, 1.0)
+
+        huge = np.full((1, POSE_DIM), 1000.0, dtype=np.float32)
+        out = infer.normalize_poses(huge, normalization)
+        assert out.max() == pytest.approx(10.0)
+        assert out.min() == pytest.approx(10.0)
+
+    def test_none_normalization_is_identity(self, infer):
+        poses = np.ones((2, POSE_DIM), dtype=np.float32)
+        assert infer.normalize_poses(poses, None) is poses
+
+    def test_rejects_wrong_length_normalization(self, infer):
+        with pytest.raises(infer.InferenceError, match="mean/std must have shape"):
+            infer._validate_normalization({"mean": [0.0] * 10, "std": [1.0] * 10})
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 

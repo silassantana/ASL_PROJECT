@@ -70,6 +70,8 @@ image = (
         "tqdm==4.66.4",
         "transformers==4.41.2",
         "huggingface_hub[hf_transfer]==0.23.2",
+        "sacrebleu==2.4.3",
+        "jiwer==3.0.4",
     )
     # Enable fast C-accelerated HF transfers (up to 500 MB/s inside datacenter)
     .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
@@ -86,6 +88,7 @@ image = (
     .add_local_file(
         "train_seq2seq_diagnostic.py", remote_path="/root/train_seq2seq_diagnostic.py"
     )
+    .add_local_file("asl_metrics.py", remote_path="/root/asl_metrics.py")
 )
 
 # ---------------------------------------------------------------------------
@@ -1807,14 +1810,13 @@ SEQ2SEQ_DIAG_ARGS = [
 )
 def train_seq2seq_diagnostic():
     """
-    10-epoch diagnostic run to measure cross-attention entropy on segment-level data.
-    Answers: does the temporal encoder contribute signal?
+    Legacy 10-epoch seq2seq run on segment-level data.
 
-    Upload the segment H5 first:
-      modal volume put asl-training-data youtube_asl_segments.h5 youtube_asl_segments.h5
+    Prefer the newer, parameterised entry point:
+      modal run modal_baseline.py::train_entry --epochs 3
 
-    Then run:
-      modal run modal_train.py::train_seq2seq_diagnostic
+    This entry point still works, but writes to the historical
+    ``checkpoints_seq2seq_diag`` directory.
     """
     import subprocess
 

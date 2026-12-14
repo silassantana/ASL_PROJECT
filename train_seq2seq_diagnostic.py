@@ -1,36 +1,34 @@
 #!/usr/bin/env python3
 """
-Diagnostic seq2seq training on YouTube-ASL segment-level pose→text pairs.
+Seq2seq baseline trainer on segment-level pose -> English pairs.
 
-Goal: determine whether temporal landmark features carry signal for ASL→English
-translation by measuring cross-attention entropy after a short training run.
+The file keeps its historical name for link stability.  It now trains a real
+(small) baseline rather than only measuring attention entropy:
 
-Key metric: cross-attention entropy ratio
-  1.0 = decoder ignores encoder (uniform attention = encoder useless)
-  <0.8 = encoder contributing signal
-  <0.6 = strong encoder usage (what we want)
+* targets are wrapped with ``<sos>``/``<eos>`` and teacher-forced;
+* validation reports SacreBLEU (BLEU-4 / BLEU-1) and WER to ``metrics.json``;
+* checkpoints follow the ``scripts/smoke_train.py`` contract
+  (``model_state``, ``vocab``, ``config``, ``source``) so the inference CLI
+  can load them;
+* the training mean/std are stored with the checkpoint for inference.
 
-Our previous CLIP-based attempts scored 0.984 — encoder fully ignored.
-
-Architecture:
-  TemporalPoseEncoder (from train_temporal_encoder.py)
-  → cross-attention Transformer decoder
-  → word-level vocabulary
+The historical cross-attention entropy ratio is still printed as a diagnostic,
+but it is not the objective and not a quality metric.
 
 Usage:
   python train_seq2seq_diagnostic.py \
     --data youtube_asl_segments.h5 \
-    --save-dir checkpoints_seq2seq_diag \
+    --save-dir checkpoints_seq2seq_baseline \
     --epochs 10
 
 On Modal:
-  modal run modal_train.py::train_seq2seq_diagnostic
+  modal run modal_baseline.py::train_entry --epochs 3
 """
 
 import argparse
+import json
 import math
 import os
-import re
 import sys
 import time
 from collections import Counter
@@ -45,6 +43,7 @@ from tqdm import tqdm
 
 # Reuse the encoder from train_temporal_encoder.py
 sys.path.insert(0, str(Path(__file__).parent))
+from asl_metrics import compute_metrics, ensure_metrics_available, normalize_text
 from train_temporal_encoder import TemporalPoseEncoder, BucketBatchSampler
 
 
@@ -54,10 +53,11 @@ from train_temporal_encoder import TemporalPoseEncoder, BucketBatchSampler
 
 PAD, SOS, EOS, UNK = 0, 1, 2, 3
 SPECIAL = ["<pad>", "<sos>", "<eos>", "<unk>"]
+POSE_DIM = 1629
 
 
 def tokenize(text: str) -> list[str]:
-    return re.sub(r"[^a-z0-9' ]", " ", text.lower()).split()
+    return normalize_text(text).split()
 
 
 def build_vocab(texts: list[str], max_vocab: int = 4000) -> dict[str, int]:
@@ -70,6 +70,14 @@ def build_vocab(texts: list[str], max_vocab: int = 4000) -> dict[str, int]:
 
 def encode(text: str, vocab: dict[str, int]) -> list[int]:
     return [vocab.get(t, UNK) for t in tokenize(text)]
+
+
+def encode_target(text: str, vocab: dict[str, int], max_tokens: int = 48) -> list[int]:
+    """Encode a target sentence as ``<sos> body <eos>``, truncated to ``max_tokens``."""
+    if max_tokens < 2:
+        raise ValueError(f"max_tgt_tokens must be at least 2 (got {max_tokens})")
+    body = encode(text, vocab)[: max_tokens - 2]
+    return [SOS, *body, EOS]
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +93,8 @@ class SegmentDataset(Dataset):
         self.vocab = vocab
         self.max_src = max_src_frames
         self.max_tgt = max_tgt_tokens
+        if self.max_tgt < 2:
+            raise ValueError(f"max_tgt_tokens must be at least 2 (got {max_tgt_tokens})")
         self.mean = mean
         self.std = std
         self._h5 = None
@@ -107,7 +117,7 @@ class SegmentDataset(Dataset):
         if self.mean is not None:
             clip = np.clip((clip - self.mean) / self.std, -10.0, 10.0)
 
-        tokens = encode(text, self.vocab)[:self.max_tgt]
+        tokens = encode_target(text, self.vocab, self.max_tgt)
         return (
             torch.from_numpy(clip),
             torch.tensor(tokens, dtype=torch.long),
@@ -278,19 +288,146 @@ def measure_cross_attn_entropy(model: ASLSeq2Seq, loader: DataLoader,
 
 
 # ---------------------------------------------------------------------------
-# BLEU-1 (fast, word-level)
+# Checkpoint contract and inference helpers
 # ---------------------------------------------------------------------------
 
-def bleu1(preds: list[str], refs: list[str]) -> float:
-    clip, tot = 0, 0
-    for p, r in zip(preds, refs):
-        p_tok = tokenize(p)
-        r_tok = set(tokenize(r))
-        for w in p_tok:
-            tot += 1
-            if w in r_tok:
-                clip += 1
-    return 100.0 * clip / max(tot, 1)
+MODEL_CONFIG_KEYS = (
+    "hidden_dim",
+    "enc_layers",
+    "dec_layers",
+    "num_heads",
+    "input_features",
+    "max_tgt",
+)
+
+
+def load_checkpoint(checkpoint_path: str | Path, map_location: str | torch.device = "cpu") -> dict:
+    """Load a checkpoint produced by the baseline trainer.
+
+    Evaluation needs the optimizer/scheduler payload when resuming, so this
+    intentionally uses ``weights_only=False``.  Only load checkpoints you
+    trust.
+    """
+    path = Path(checkpoint_path)
+    checkpoint = torch.load(path, map_location=map_location, weights_only=False)
+    if not isinstance(checkpoint, dict):
+        raise ValueError(f"{path} is not a checkpoint dict (got {type(checkpoint).__name__})")
+    missing = [key for key in ("model_state", "vocab", "config") if key not in checkpoint]
+    if missing:
+        raise ValueError(f"{path} is missing checkpoint keys: {', '.join(missing)}")
+    return checkpoint
+
+
+def build_model_from_checkpoint(
+    checkpoint: dict,
+    device: str | torch.device = "cpu",
+    dropout: float = 0.0,
+) -> ASLSeq2Seq:
+    """Rebuild the real ``ASLSeq2Seq`` from the inference checkpoint contract."""
+    config = checkpoint["config"]
+    missing = [key for key in MODEL_CONFIG_KEYS if key not in config]
+    if missing:
+        raise ValueError(f"checkpoint config is missing keys: {', '.join(missing)}")
+
+    state = checkpoint["model_state"]
+    embed = state.get("tgt_embed.weight")
+    if embed is not None:
+        vocab_size = int(embed.shape[0])
+    else:
+        vocab_size = max(int(i) for i in checkpoint["vocab"].values()) + 1
+
+    pe = state.get("encoder.pe")
+    encoder_max_len = int(pe.shape[1]) if pe is not None and pe.ndim == 3 else 8192
+
+    model = ASLSeq2Seq(
+        vocab_size=vocab_size,
+        input_dim=int(config["input_features"]),
+        hidden_dim=int(config["hidden_dim"]),
+        enc_layers=int(config["enc_layers"]),
+        dec_layers=int(config["dec_layers"]),
+        num_heads=int(config["num_heads"]),
+        dropout=dropout,
+        max_len=encoder_max_len,
+    )
+    model.load_state_dict(state, strict=True)
+    model.to(device)
+    model.eval()
+    return model
+
+
+def apply_visual_ablation(
+    src: torch.Tensor,
+    src_lens: torch.Tensor,
+    mode: str,
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
+    """Perturb the encoder input for a grounding control.
+
+    ``zero`` replaces the whole normalised trajectory with zeros (the training
+    mean pose).  ``shuffle`` permutes the real frames of each sequence while
+    leaving padding untouched, destroying temporal order but preserving frame
+    statistics.
+    """
+    if mode in (None, "none"):
+        return src
+    if mode == "zero":
+        return torch.zeros_like(src)
+    if mode == "shuffle":
+        out = src.clone()
+        for i in range(src.size(0)):
+            length = int(src_lens[i].item())
+            if length <= 1:
+                continue
+            perm = torch.randperm(length, generator=generator).to(src.device)
+            out[i, :length] = src[i, perm]
+        return out
+    raise ValueError(f"unknown visual ablation: {mode!r} (use none, zero, or shuffle)")
+
+
+@torch.no_grad()
+def decode_predictions(
+    model: ASLSeq2Seq,
+    loader: DataLoader,
+    device,
+    vocab_inv: dict[int, str],
+    *,
+    max_len: int = 48,
+    ablate_visual: str = "none",
+    ablation_seed: int = 42,
+    n_examples: int = 0,
+) -> tuple[list[str], list[str]]:
+    """Greedy-decode a loader, optionally with a visual ablation."""
+    model.eval()
+    generator = torch.Generator()
+    generator.manual_seed(int(ablation_seed))
+    preds_all, refs_all = [], []
+
+    for src, _tgt, src_lens, _tgt_lens, src_pad, texts in tqdm(
+        loader, desc="  eval", leave=False, unit="batch"
+    ):
+        src = src.to(device)
+        src_pad = src_pad.to(device)
+        src = apply_visual_ablation(src, src_lens, ablate_visual, generator)
+        out = model.greedy_decode(src, src_key_padding_mask=src_pad, max_len=max_len)
+
+        for i in range(src.size(0)):
+            tokens = []
+            for tok in out[i].tolist():
+                if tok == EOS:
+                    break
+                if tok not in (PAD, SOS, UNK):
+                    tokens.append(vocab_inv.get(tok, ""))
+            preds_all.append(" ".join(tokens))
+            refs_all.append(texts[i])
+
+    if n_examples:
+        print("  Examples (pred -> ref):")
+        for pred, ref in zip(preds_all[:n_examples], refs_all[:n_examples]):
+            print(f"    PRED: {pred[:100]}")
+            print(f"    REF:  {ref[:100]}")
+            print()
+
+    return preds_all, refs_all
 
 
 # ---------------------------------------------------------------------------
@@ -338,47 +475,47 @@ def train_epoch(model, loader, optimizer, scaler, device, amp, grad_accum):
     return total_loss / max(len(loader), 1)
 
 
-@torch.no_grad()
-def evaluate(model, loader, device, vocab_inv, amp, n_examples: int = 5):
-    model.eval()
-    preds_all, refs_all = [], []
-
-    for src, tgt, src_lens, tgt_lens, src_pad, texts in tqdm(
-        loader, desc="  val", leave=False, unit="batch"
-    ):
-        src     = src.to(device)
-        src_pad = src_pad.to(device)
-        out = model.greedy_decode(src, src_key_padding_mask=src_pad)
-
-        for i in range(src.size(0)):
-            tokens = []
-            for tok in out[i].tolist():
-                if tok == EOS:
-                    break
-                if tok not in (PAD, SOS, UNK):
-                    tokens.append(vocab_inv.get(tok, ""))
-            preds_all.append(" ".join(tokens))
-            refs_all.append(texts[i])
-
-    b1 = bleu1(preds_all, refs_all)
-
-    print(f"  Examples (pred → ref):")
-    for p, r in zip(preds_all[:n_examples], refs_all[:n_examples]):
-        print(f"    PRED: {p[:80]}")
-        print(f"    REF:  {r[:80]}")
-        print()
-
-    return b1, preds_all, refs_all
+def evaluate(
+    model: ASLSeq2Seq,
+    loader: DataLoader,
+    device,
+    vocab_inv: dict[int, str],
+    *,
+    max_len: int = 48,
+    n_examples: int = 5,
+    ablate_visual: str = "none",
+    ablation_seed: int = 42,
+) -> tuple[dict, list[str], list[str]]:
+    """Decode a split and return (metrics, predictions, references)."""
+    preds_all, refs_all = decode_predictions(
+        model,
+        loader,
+        device,
+        vocab_inv,
+        max_len=max_len,
+        ablate_visual=ablate_visual,
+        ablation_seed=ablation_seed,
+        n_examples=n_examples,
+    )
+    metrics = compute_metrics(preds_all, refs_all)
+    print(
+        f"  BLEU-4={metrics['bleu']:.2f}  BLEU-1={metrics['bleu_1']:.2f}  "
+        f"WER={metrics['wer'] * 100:.2f}%",
+        flush=True,
+    )
+    return metrics, preds_all, refs_all
 
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(
+        description="Train a compact pose -> English seq2seq baseline."
+    )
     parser.add_argument("--data",       required=True)
-    parser.add_argument("--save-dir",   default="checkpoints_seq2seq_diag")
+    parser.add_argument("--save-dir",   default="checkpoints_seq2seq_baseline")
     parser.add_argument("--hidden-dim", type=int, default=256)
     parser.add_argument("--enc-layers", type=int, default=4)
     parser.add_argument("--dec-layers", type=int, default=3)
@@ -397,7 +534,13 @@ def main():
     parser.add_argument("--amp",        action="store_true")
     parser.add_argument("--resume",     action="store_true")
     parser.add_argument("--seed",       type=int, default=42)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if args.epochs < 1:
+        parser.error("--epochs must be at least 1")
+    if args.max_tgt < 2:
+        parser.error("--max-tgt must be at least 2 (it includes <sos> and <eos>)")
+    ensure_metrics_available()
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -436,6 +579,11 @@ def main():
     )
     train_ds = mk_ds("train")
     val_ds   = mk_ds("val")
+    if len(train_ds) == 0 or len(val_ds) == 0:
+        raise ValueError(
+            f"empty split: train={len(train_ds)} val={len(val_ds)}; "
+            "need non-empty train and val groups in the H5"
+        )
 
     with h5py.File(args.data, "r") as f:
         train_lens = [min(f[f"train/clips/{i}"].shape[0], args.max_src)
@@ -463,7 +611,7 @@ def main():
     # 3. Model
     # -----------------------------------------------------------------------
     model = ASLSeq2Seq(
-        vocab_size=len(vocab), input_dim=1629,
+        vocab_size=len(vocab), input_dim=POSE_DIM,
         hidden_dim=args.hidden_dim, enc_layers=args.enc_layers,
         dec_layers=args.dec_layers, num_heads=args.num_heads,
         dropout=args.dropout,
@@ -481,81 +629,156 @@ def main():
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
     scaler = torch.amp.GradScaler("cuda", enabled=args.amp)
 
+    model_config = {
+        "hidden_dim": args.hidden_dim,
+        "enc_layers": args.enc_layers,
+        "dec_layers": args.dec_layers,
+        "num_heads": args.num_heads,
+        "input_features": POSE_DIM,
+        "max_tgt": args.max_tgt,
+    }
+    data_meta = {
+        "path": str(args.data),
+        "train_segments": len(train_ds),
+        "val_segments": len(val_ds),
+    }
+    history: list[dict] = []
+    best_bleu: float | None = None
+    best_wer: float | None = None
+    best_epoch: int | None = None
+    best_val: dict | None = None
+
     # -----------------------------------------------------------------------
     # 4. Resume
     # -----------------------------------------------------------------------
     start_epoch = 1
-    best_b1 = 0.0
     ckpt_path = save_dir / "latest_checkpoint.pt"
     if args.resume and ckpt_path.exists():
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
-        model.load_state_dict(ckpt["model"])
+        ckpt = load_checkpoint(ckpt_path, device)
+        model.load_state_dict(ckpt["model_state"])
         optimizer.load_state_dict(ckpt["optimizer"])
         scheduler.load_state_dict(ckpt["scheduler"])
-        start_epoch = ckpt["epoch"] + 1
-        best_b1 = ckpt.get("best_b1", 0.0)
-        print(f"Resumed from epoch {start_epoch-1}", flush=True)
+        start_epoch = int(ckpt["epoch"]) + 1
+        best_bleu = ckpt.get("best_bleu")
+        best_wer = ckpt.get("best_wer")
+        best_epoch = ckpt.get("best_epoch")
+        best_val = ckpt.get("best_val")
+        history = list(ckpt.get("history", []))
+        print(
+            f"Resumed from epoch {start_epoch - 1}; best BLEU-4={best_bleu}",
+            flush=True,
+        )
 
     # -----------------------------------------------------------------------
     # 5. Training loop
     # -----------------------------------------------------------------------
     print("=" * 60, flush=True)
-    print(f"Seq2seq diagnostic  |  {len(train_ds)} train / {len(val_ds)} val segments", flush=True)
+    print(f"Seq2seq baseline  |  {len(train_ds)} train / {len(val_ds)} val segments", flush=True)
     print(f"  hidden={args.hidden_dim}  enc={args.enc_layers}  dec={args.dec_layers}", flush=True)
     print("=" * 60, flush=True)
 
+    best_path = save_dir / "best_checkpoint.pt"
+    metrics_path = save_dir / "metrics.json"
+
+    def metrics_snapshot() -> dict:
+        return {
+            "source": "train_seq2seq_baseline",
+            "target_contract": "sos_body_eos",
+            "config": vars(args),
+            "data": data_meta,
+            "epochs": history,
+            "best": {
+                "epoch": best_epoch,
+                "bleu": best_bleu,
+                "wer": best_wer,
+                "val": best_val,
+                "checkpoint": str(best_path) if best_epoch is not None else None,
+            },
+        }
+
+    last_entropy = None
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.monotonic()
         loss = train_epoch(model, train_loader, optimizer, scaler,
                            device, args.amp, args.grad_accum)
-        b1, _, _ = evaluate(model, val_loader, device, vocab_inv, args.amp)
+        val_metrics, _, _ = evaluate(
+            model, val_loader, device, vocab_inv, max_len=args.max_tgt,
+        )
 
-        # Cross-attention entropy (every epoch — this is the key diagnostic)
+        # Kept as a diagnostic only; validation BLEU-4/WER drive checkpoint choice.
         entropy = measure_cross_attn_entropy(model, val_loader, device, n_batches=30)
+        last_entropy = entropy
 
         scheduler.step()
         elapsed = time.monotonic() - t0
 
-        is_best = b1 > best_b1
+        val_bleu = float(val_metrics["bleu"])
+        val_wer = float(val_metrics["wer"])
+        is_best = (
+            best_bleu is None
+            or val_bleu > best_bleu
+            or (val_bleu == best_bleu and (best_wer is None or val_wer < best_wer))
+        )
         if is_best:
-            best_b1 = b1
+            best_bleu = val_bleu
+            best_wer = val_wer
+            best_epoch = epoch
+            best_val = val_metrics
 
-        torch.save({
-            "epoch": epoch, "model": model.state_dict(),
+        history.append({
+            "epoch": epoch,
+            "train_loss": float(loss),
+            "val": val_metrics,
+            "xattn_entropy": float(entropy),
+            "elapsed_s": float(elapsed),
+        })
+
+        payload = {
+            "model_state": model.state_dict(),
+            "vocab": vocab,
+            "config": model_config,
+            "source": "train_seq2seq_baseline",
+            "epoch": epoch,
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
-            "best_b1": best_b1,
-            "vocab": vocab,
-        }, ckpt_path)
+            "best_bleu": best_bleu,
+            "best_wer": best_wer,
+            "best_epoch": best_epoch,
+            "best_val": best_val,
+            "val": val_metrics,
+            "history": history,
+            "normalization": {
+                "mean": mean.tolist(),
+                "std": std.tolist(),
+            },
+        }
+        torch.save(payload, ckpt_path)
         if is_best:
-            torch.save(torch.load(ckpt_path, weights_only=False),
-                       save_dir / "best_checkpoint.pt")
+            torch.save(payload, best_path)
 
-        marker = " ★" if is_best else ""
+        metrics_path.write_text(
+            json.dumps(metrics_snapshot(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+        marker = " *" if is_best else ""
         print(
             f"Epoch {epoch:3d}/{args.epochs}  "
-            f"loss={loss:.4f}  BLEU-1={b1:.1f}  "
-            f"xattn_entropy={entropy:.4f}  "
+            f"loss={loss:.4f}  BLEU-4={val_bleu:.2f}  "
+            f"WER={val_wer * 100:.2f}%  xattn_entropy={entropy:.4f}  "
             f"{elapsed:.0f}s{marker}",
             flush=True,
         )
 
-        # Early signal check
-        if epoch == 3:
-            if entropy > 0.95:
-                print("\n[WARNING] Cross-attention entropy still near 1.0 after 3 epochs.", flush=True)
-                print("  Encoder may not be contributing signal. Consider reviewing data quality.", flush=True)
-            else:
-                print(f"\n[SIGNAL] Encoder contributing — entropy={entropy:.4f} at epoch 3.", flush=True)
-
-    print(f"\nFinal cross-attention entropy: {entropy:.4f}", flush=True)
-    print(f"Best BLEU-1: {best_b1:.1f}", flush=True)
-    if entropy < 0.80:
-        print("VERDICT: Encoder is useful. Continue to full training.", flush=True)
-    elif entropy < 0.92:
-        print("VERDICT: Weak encoder signal. May improve with more data/pretraining.", flush=True)
-    else:
-        print("VERDICT: Encoder ignored. Architecture or data issue.", flush=True)
+    if last_entropy is not None:
+        print(f"\nFinal cross-attention entropy: {last_entropy:.4f}", flush=True)
+    if best_bleu is not None:
+        print(
+            f"Best validation BLEU-4: {best_bleu:.2f}  "
+            f"WER: {best_wer * 100:.2f}%  (epoch {best_epoch})",
+            flush=True,
+        )
+    return 0
 
 
 if __name__ == "__main__":

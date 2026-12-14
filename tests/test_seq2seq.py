@@ -1,0 +1,119 @@
+"""Contract tests for the repaired landmark->text baseline pipeline."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+import torch
+
+from train_seq2seq_diagnostic import apply_visual_ablation, main as train_main
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_script(relative_path: str, name: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / relative_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestVisualAblations:
+    def test_zero_removes_all_visual_signal(self):
+        src = torch.randn(2, 5, 4)
+        lens = torch.tensor([3, 5])
+        out = apply_visual_ablation(src, lens, "zero")
+        assert torch.count_nonzero(out) == 0
+
+    def test_shuffle_preserves_frames_and_padding(self):
+        src = torch.arange(2 * 5 * 3, dtype=torch.float32).reshape(2, 5, 3)
+        lens = torch.tensor([4, 3])
+        original = src.clone()
+        generator = torch.Generator().manual_seed(0)
+        out = apply_visual_ablation(src, lens, "shuffle", generator)
+
+        for i, length in enumerate(lens.tolist()):
+            assert not torch.equal(out[i, :length], src[i, :length])
+            assert sorted(out[i, :length, 0].tolist()) == sorted(src[i, :length, 0].tolist())
+            # padding is untouched
+            assert torch.equal(out[i, length:], original[i, length:])
+
+    def test_none_is_identity_and_bad_mode_raises(self):
+        src = torch.randn(1, 2, 3)
+        lens = torch.tensor([2])
+        assert apply_visual_ablation(src, lens, "none") is src
+        with pytest.raises(ValueError, match="unknown visual ablation"):
+            apply_visual_ablation(src, lens, "not-a-mode")
+
+
+class TestTrainerAndEvaluatorRoundtrip:
+    def test_train_then_evaluate_writes_artifacts(self, toy_segment_h5, tmp_path):
+        data = toy_segment_h5(n_train=6, n_val=3, seed=21)
+        run_dir = tmp_path / "baseline"
+        rc = train_main([
+            "--data", str(data["path"]),
+            "--save-dir", str(run_dir),
+            "--epochs", "1",
+            "--batch-size", "2",
+            "--grad-accum", "1",
+            "--hidden-dim", "16",
+            "--enc-layers", "1",
+            "--dec-layers", "1",
+            "--num-heads", "4",
+            "--max-vocab", "20",
+            "--warmup-epochs", "0",
+            "--num-workers", "0",
+            "--seed", "0",
+        ])
+        assert rc == 0
+
+        metrics_path = run_dir / "metrics.json"
+        best_path = run_dir / "best_checkpoint.pt"
+        assert metrics_path.is_file()
+        assert best_path.is_file()
+
+        run_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        assert run_metrics["target_contract"] == "sos_body_eos"
+        assert run_metrics["data"]["train_segments"] == 6
+        assert run_metrics["data"]["val_segments"] == 3
+        assert len(run_metrics["epochs"]) == 1
+        val = run_metrics["epochs"][0]["val"]
+        assert {"bleu", "bleu_1", "wer", "num_examples"} <= set(val)
+        assert val["num_examples"] == 3
+        assert run_metrics["best"]["epoch"] == 1
+
+        checkpoint = torch.load(best_path, map_location="cpu", weights_only=False)
+        assert {"model_state", "vocab", "config", "source", "normalization"} <= set(checkpoint)
+        assert checkpoint["config"]["max_tgt"] == 48
+        assert len(checkpoint["normalization"]["mean"]) == 1629
+        assert checkpoint["source"] == "train_seq2seq_baseline"
+
+        evaluate_module = _load_script("scripts/evaluate_seq2seq.py", "evaluate_seq2seq_test")
+        eval_path = tmp_path / "val_metrics.json"
+        pred_path = tmp_path / "val_predictions.jsonl"
+        eval_rc = evaluate_module.main([
+            "--data", str(data["path"]),
+            "--checkpoint", str(best_path),
+            "--split", "val",
+            "--metrics-out", str(eval_path),
+            "--predictions-out", str(pred_path),
+            "--batch-size", "2",
+            "--n-examples", "0",
+            "--device", "cpu",
+        ])
+        assert eval_rc == 0
+        eval_metrics = json.loads(eval_path.read_text(encoding="utf-8"))
+        assert eval_metrics["split"] == "val"
+        assert eval_metrics["num_examples"] == 3
+        assert eval_metrics["metrics"]["num_examples"] == 3
+        assert len(pred_path.read_text(encoding="utf-8").splitlines()) == 3
+
+        # The inference CLI's checkpoint loader must accept the trainer artifact too.
+        infer_module = _load_script("scripts/infer_landmarks.py", "infer_landmarks_test")
+        loaded = infer_module.load_checkpoint(best_path)
+        assert loaded["normalization"] == checkpoint["normalization"]
+        model = infer_module.build_model(loaded, torch.device("cpu"))
+        assert model.hidden_dim == 16

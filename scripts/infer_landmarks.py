@@ -52,10 +52,10 @@ bad shape, config mismatch).  The model's output is a *greedy decode* of the
 loaded checkpoint: with the smoke checkpoint the text is meaningless because
 that checkpoint was trained on random synthetic poses.
 
-Note on normalization: the checkpoint contract carries no training mean/std, so
-no feature normalization is applied.  The smoke checkpoint was trained on raw
-(synthetic) poses, so raw input is correct for it.  A checkpoint trained on real
-data would need the training statistics; this CLI intentionally does not guess.
+Normalization: the smoke checkpoint carries no ``normalization`` entry, so raw
+synthetic poses are used as-is.  Real checkpoints from the baseline trainer
+include ``normalization: {"mean": [1629 floats], "std": [1629 floats]}``; when
+present it is applied exactly as during training (clip to [-10, 10]).
 
 The module is import-safe: ``main(argv)`` returns an int and nothing runs at
 import time except the repo-root ``sys.path`` adjustment.
@@ -215,7 +215,39 @@ def load_checkpoint(checkpoint_path: str | Path) -> dict:
         raise InferenceError(f"checkpoint {path} has an empty/invalid 'vocab'")
     if not isinstance(checkpoint["config"], dict):
         raise InferenceError(f"checkpoint {path} has an invalid 'config'")
+    if "normalization" in checkpoint and checkpoint["normalization"] is not None:
+        _validate_normalization(checkpoint["normalization"], path)
     return checkpoint
+
+
+def _validate_normalization(normalization: object, source: str | Path = "checkpoint") -> None:
+    """Validate an optional training mean/std normalization payload."""
+    if not isinstance(normalization, dict):
+        raise InferenceError(f"{source}: normalization must be a dict with mean/std")
+    if "mean" not in normalization or "std" not in normalization:
+        raise InferenceError(f"{source}: normalization must contain mean and std")
+    mean = np.asarray(normalization["mean"], dtype=np.float32)
+    std = np.asarray(normalization["std"], dtype=np.float32)
+    if mean.shape != (POSE_DIM,) or std.shape != (POSE_DIM,):
+        raise InferenceError(
+            f"{source}: normalization mean/std must have shape ({POSE_DIM},), "
+            f"got {mean.shape} and {std.shape}"
+        )
+    if not np.isfinite(mean).all() or not np.isfinite(std).all():
+        raise InferenceError(f"{source}: normalization contains non-finite values")
+    if np.any(std <= 0):
+        raise InferenceError(f"{source}: normalization std must be positive")
+
+
+def normalize_poses(poses: np.ndarray, normalization: dict | None) -> np.ndarray:
+    """Apply training feature mean/std to a ``[T, 1629]`` trajectory."""
+    poses = np.asarray(poses, dtype=np.float32)
+    if normalization is None:
+        return poses
+    _validate_normalization(normalization)
+    mean = np.asarray(normalization["mean"], dtype=np.float32)
+    std = np.asarray(normalization["std"], dtype=np.float32)
+    return np.clip((poses - mean) / std, -10.0, 10.0).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +346,7 @@ def decode_poses(
     vocab: dict[str, int],
     device: torch.device | str = "cpu",
     max_len: int = DEFAULT_MAX_LEN,
+    normalization: dict | None = None,
 ) -> str:
     """Greedily decode one sentence from a ``[T, 1629]`` pose trajectory."""
     if not 1 <= max_len <= MAX_DECODE_LEN:
@@ -321,6 +354,7 @@ def decode_poses(
     poses = np.asarray(poses, dtype=np.float32)
     if poses.ndim != 2 or poses.shape[1] != POSE_DIM:
         raise InferenceError(f"decode_poses expects [T, {POSE_DIM}] poses, got shape {poses.shape}")
+    poses = normalize_poses(poses, normalization)
     device = torch.device(device)
     src = torch.from_numpy(np.ascontiguousarray(poses)).unsqueeze(0).to(device)
 
@@ -365,8 +399,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--max-len",
         type=int,
-        default=DEFAULT_MAX_LEN,
-        help=f"Max decoded tokens (default: {DEFAULT_MAX_LEN})",
+        default=None,
+        help=(
+            "Max decoded tokens (default: the checkpoint's config.max_tgt, "
+            f"otherwise {DEFAULT_MAX_LEN}; capped at {MAX_DECODE_LEN})"
+        ),
     )
     return parser.parse_args(argv)
 
@@ -378,12 +415,16 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint = load_checkpoint(args.checkpoint)
         poses, npz_caption = load_poses(args.npz)
         model = build_model(checkpoint, device)
+        max_len = args.max_len
+        if max_len is None:
+            max_len = min(int(checkpoint["config"].get("max_tgt", DEFAULT_MAX_LEN)), MAX_DECODE_LEN)
         prediction = decode_poses(
             model,
             poses,
             checkpoint["vocab"],
             device=device,
-            max_len=args.max_len,
+            max_len=max_len,
+            normalization=checkpoint.get("normalization"),
         )
     except InferenceError as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -48,10 +48,14 @@ train = [
     "sentencepiece>=0.2",
     "scipy>=1.11",
     "matplotlib>=3.8",
+    "sacrebleu>=2.4",
+    "jiwer>=3.0",
 ]
 dev = [
     "pytest>=7",
     "ruff>=0.5",
+    "sacrebleu>=2.4",
+    "jiwer>=3.0",
 ]
 
 [project.urls]
@@ -63,6 +67,7 @@ Issues = "https://github.com/silassantana/ASL_PROJECT/issues"
 # declared; the rest remain runnable as `python <script>.py`.
 [tool.setuptools]
 py-modules = [
+    "asl_metrics",
     "sign_transformer",
     "train_temporal_encoder",
     "train_seq2seq_diagnostic",

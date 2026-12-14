@@ -16,12 +16,15 @@ from torch.utils.data import DataLoader
 h5py = pytest.importorskip("h5py")
 
 from train_seq2seq_diagnostic import (  # noqa: E402
+    EOS,
     PAD,
+    SOS,
     UNK,
     SegmentDataset,
     build_vocab,
     collate_fn,
     encode,
+    encode_target,
     tokenize,
 )
 from train_temporal_encoder import (  # noqa: E402
@@ -62,7 +65,8 @@ class TestSegmentDataset:
 
             assert text == data["texts"]["train"][2]
             assert tokens.dtype == torch.long
-            assert tokens.tolist() == encode(text, data["vocab"])[:64]
+            expected = [SOS, *encode(text, data["vocab"])[:46], EOS]
+            assert tokens.tolist() == expected
         finally:
             close(ds)
 
@@ -77,9 +81,24 @@ class TestSegmentDataset:
             with h5py.File(data["path"], "r") as f:
                 full_frames = f["train/clips/0"].shape[0]
             assert clip.shape[0] == min(10, full_frames)
-            assert len(tokens) <= 2
+            assert tokens.tolist() == [SOS, EOS]
         finally:
             close(ds)
+
+    def test_target_is_sos_body_eos(self, toy_segment_h5):
+        data = toy_segment_h5(n_train=3, n_val=1, seed=11)
+        ds = SegmentDataset(str(data["path"]), "train", data["vocab"], max_tgt_tokens=4)
+        try:
+            _clip, tokens, text = ds[0]
+            body = encode(text, data["vocab"])[:2]
+            assert tokens.tolist() == [SOS, *body, EOS]
+        finally:
+            close(ds)
+
+    def test_rejects_tiny_target_window(self, toy_segment_h5):
+        data = toy_segment_h5(n_train=1, n_val=1, seed=12)
+        with pytest.raises(ValueError, match="max_tgt_tokens"):
+            SegmentDataset(str(data["path"]), "train", data["vocab"], max_tgt_tokens=1)
 
     def test_mean_std_normalization_clips(self, toy_segment_h5):
         data = toy_segment_h5(n_train=4, n_val=2, seed=3)
@@ -166,6 +185,15 @@ class TestVocabularyHelpers:
     def test_encode_unknown_maps_to_unk(self):
         vocab = build_vocab(["hello world"], max_vocab=100)
         assert encode("hello zzz", vocab) == [vocab["hello"], UNK]
+
+    def test_encode_target_adds_markers_and_truncates_body(self):
+        vocab = build_vocab(["one two three four"], max_vocab=100)
+        assert encode_target("one two", vocab, max_tokens=4) == [
+            SOS, vocab["one"], vocab["two"], EOS]
+        assert encode_target("one two three four", vocab, max_tokens=4) == [
+            SOS, vocab["one"], vocab["two"], EOS]
+        with pytest.raises(ValueError, match="at least 2"):
+            encode_target("one", vocab, max_tokens=1)
 
 
 # ---------------------------------------------------------------------------
