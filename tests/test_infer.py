@@ -180,6 +180,27 @@ class TestNormalization:
         with pytest.raises(infer.InferenceError, match="mean/std must have shape"):
             infer._validate_normalization({"mean": [0.0] * 10, "std": [1.0] * 10})
 
+    def test_decode_poses_feeds_normalised_poses_to_model(self, infer):
+        class RecordingModel:
+            def __init__(self):
+                self.seen = None
+
+            def greedy_decode(self, src, src_key_padding_mask=None, max_len=32):
+                self.seen = src.detach().cpu().numpy()
+                return torch.tensor([[1, 4, 2]], dtype=torch.long)
+
+        model = RecordingModel()
+        vocab = {"<pad>": 0, "<sos>": 1, "<eos>": 2, "<unk>": 3, "hello": 4}
+        poses = np.full((2, POSE_DIM), 3.0, dtype=np.float32)
+        normalization = {"mean": [1.0] * POSE_DIM, "std": [2.0] * POSE_DIM}
+
+        text = infer.decode_poses(
+            model, poses, vocab, max_len=4, normalization=normalization,
+        )
+
+        assert text == "hello"
+        assert np.allclose(model.seen[0], 1.0)
+
 
 # ---------------------------------------------------------------------------
 # CLI
