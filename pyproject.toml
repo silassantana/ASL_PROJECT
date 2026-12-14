@@ -39,7 +39,10 @@ dependencies = [
 [project.optional-dependencies]
 # Landmark/video extraction pipeline (MediaPipe Holistic + OpenCV video decode).
 mediapipe = [
-    "mediapipe>=0.10",
+    # MediaPipe 1.x removed the legacy mp.solutions.holistic API used by this
+    # codebase.  Pin the 0.10 line so a fresh install still exposes it.
+    "mediapipe==0.10.21",
+    "numpy<2",
     "opencv-python>=4.8",
 ]
 # Seq2seq / T5 training and diagnostics.

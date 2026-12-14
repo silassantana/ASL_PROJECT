@@ -226,6 +226,18 @@ class ASLSeq2Seq(nn.Module):
 # Cross-attention entropy diagnostic
 # ---------------------------------------------------------------------------
 
+def _force_attention_weights(module, args, kwargs):
+    """Make ``nn.TransformerDecoderLayer`` return its cross-attention weights.
+
+    PyTorch's decoder layer calls cross-attention with ``need_weights=False``
+    for speed.  Hooking the module alone therefore captures ``None`` and the
+    historical implementation silently fell back to ``1.0``.  A forward pre-hook
+    turns the weights on for this diagnostic only.
+    """
+    kwargs["need_weights"] = True
+    return args, kwargs
+
+
 @torch.no_grad()
 def measure_cross_attn_entropy(model: ASLSeq2Seq, loader: DataLoader,
                                 device, n_batches: int = 20) -> float:
@@ -234,8 +246,12 @@ def measure_cross_attn_entropy(model: ASLSeq2Seq, loader: DataLoader,
     peaked (vs uniform) the attention distribution is.
 
     Entropy ratio = mean_entropy / log(src_len)
-      → 1.0: uniform (encoder ignored)
+      → 1.0: uniform attention (a warning sign, not proof of ignoring input)
       → 0.0: perfectly peaked (one encoder position)
+
+    Cross-attention is forced to return weights (see
+    ``_force_attention_weights``).  If no weights can be captured this raises
+    instead of reporting a misleading 1.0.
     """
     model.eval()
     entropies = []
@@ -246,45 +262,57 @@ def measure_cross_attn_entropy(model: ASLSeq2Seq, loader: DataLoader,
         if output[1] is not None:
             attn_weights.append(output[1].detach().cpu())
 
-    # Hook the first decoder layer's multihead cross-attention
+    # Hook the first decoder layer's multihead cross-attention.  The pre-hook
+    # is essential: the decoder layer normally asks for no weights.
     first_dec = model.decoder.layers[0]
+    pre_handle = first_dec.multihead_attn.register_forward_pre_hook(
+        _force_attention_weights, with_kwargs=True
+    )
     handle = first_dec.multihead_attn.register_forward_hook(hook)
 
-    batches_done = 0
-    for src, tgt, src_lens, tgt_lens, src_pad, _ in loader:
-        if batches_done >= n_batches:
-            break
-        src = src.to(device)
-        tgt = tgt.to(device)
-        src_pad = src_pad.to(device)
+    try:
+        batches_done = 0
+        for src, tgt, src_lens, tgt_lens, src_pad, _ in loader:
+            if batches_done >= n_batches:
+                break
+            src = src.to(device)
+            tgt = tgt.to(device)
+            src_pad = src_pad.to(device)
 
-        memory = model.encode(src, src_key_padding_mask=src_pad)
-        dec_in = tgt[:, :-1]
-        if dec_in.shape[1] == 0:
-            continue
+            memory = model.encode(src, src_key_padding_mask=src_pad)
+            dec_in = tgt[:, :-1]
+            if dec_in.shape[1] == 0:
+                continue
 
-        attn_weights.clear()
-        _ = model.decode(memory, dec_in, memory_key_padding_mask=src_pad)
+            attn_weights.clear()
+            _ = model.decode(memory, dec_in, memory_key_padding_mask=src_pad)
 
-        if attn_weights:
-            w = attn_weights[0]   # [B, tgt_len, src_len]
-            # Entropy per query position
-            w = w.clamp(min=1e-9)
-            ent = -(w * w.log()).sum(-1)   # [B, tgt_len]
-            # Normalise by log(src_len) per sample
-            for b in range(w.shape[0]):
-                sl = int(src_lens[b].item())
-                max_ent = math.log(max(sl, 2))
-                # Only non-padding query positions
-                tl = int(tgt_lens[b].item()) - 1
-                if tl > 0:
-                    ratio = (ent[b, :tl] / max_ent).mean().item()
-                    entropies.append(ratio)
+            if attn_weights:
+                w = attn_weights[0]   # [B, tgt_len, src_len]
+                # Entropy per query position
+                w = w.clamp(min=1e-9)
+                ent = -(w * w.log()).sum(-1)   # [B, tgt_len]
+                # Normalise by log(src_len) per sample
+                for b in range(w.shape[0]):
+                    sl = int(src_lens[b].item())
+                    max_ent = math.log(max(sl, 2))
+                    # Only non-padding query positions
+                    tl = int(tgt_lens[b].item()) - 1
+                    if tl > 0:
+                        ratio = (ent[b, :tl] / max_ent).mean().item()
+                        entropies.append(ratio)
 
-        batches_done += 1
+            batches_done += 1
+    finally:
+        handle.remove()
+        pre_handle.remove()
 
-    handle.remove()
-    return float(np.mean(entropies)) if entropies else 1.0
+    if not entropies:
+        raise RuntimeError(
+            "cross-attention entropy: no attention weights were captured; "
+            "refusing to return the misleading fallback value 1.0"
+        )
+    return float(np.mean(entropies))
 
 
 # ---------------------------------------------------------------------------

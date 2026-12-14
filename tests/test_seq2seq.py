@@ -5,11 +5,17 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
+from torch import nn
 
-from train_seq2seq_diagnostic import apply_visual_ablation, main as train_main
+from train_seq2seq_diagnostic import (
+    apply_visual_ablation,
+    main as train_main,
+    measure_cross_attn_entropy,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,6 +25,73 @@ def _load_script(relative_path: str, name: str):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class _FixedAttention(nn.Module):
+    """Fake multi-head attention that records whether weights were requested."""
+
+    def __init__(self, return_weights: bool = True):
+        super().__init__()
+        self.return_weights = return_weights
+        self.need_weights_calls: list[bool] = []
+
+    def forward(self, query, key, value, need_weights: bool = False):
+        self.need_weights_calls.append(bool(need_weights))
+        probs = torch.tensor([0.6, 0.3, 0.1], dtype=query.dtype)
+        probs = probs.view(1, 1, -1).expand(query.size(0), query.size(1), -1)
+        weights = probs if (need_weights and self.return_weights) else None
+        return query, weights
+
+
+class _FakeDecoderModel:
+    def __init__(self, attention):
+        self.decoder = SimpleNamespace(layers=[SimpleNamespace(multihead_attn=attention)])
+
+    def eval(self):
+        return self
+
+    def encode(self, src, src_key_padding_mask=None):
+        return src
+
+    def decode(self, memory, dec_in, memory_key_padding_mask=None):
+        attention = self.decoder.layers[0].multihead_attn
+        query = torch.zeros(
+            dec_in.size(0), dec_in.size(1), memory.size(2), dtype=memory.dtype,
+        )
+        attention(query, memory, memory, need_weights=False)
+        return query
+
+
+def _entropy_loader():
+    src = torch.zeros(2, 3, 4)
+    tgt = torch.tensor([[1, 2, 3, 4, 5], [1, 2, 3, 4, 5]])
+    return [(
+        src,
+        tgt,
+        torch.tensor([3, 3]),
+        torch.tensor([5, 5]),
+        torch.zeros(2, 3, dtype=torch.bool),
+        ["a", "b"],
+    )]
+
+
+class TestEntropyDiagnostic:
+    def test_forces_cross_attention_weights_and_measures_nonuniform_entropy(self):
+        attention = _FixedAttention(return_weights=True)
+        model = _FakeDecoderModel(attention)
+
+        ratio = measure_cross_attn_entropy(model, _entropy_loader(), "cpu", n_batches=1)
+
+        assert attention.need_weights_calls == [True], (
+            "the diagnostic must force need_weights=True; PyTorch's decoder "
+            "layer otherwise calls attention with need_weights=False"
+        )
+        assert 0.0 < ratio < 1.0
+
+    def test_raises_if_no_weights_are_captured(self):
+        model = _FakeDecoderModel(_FixedAttention(return_weights=False))
+        with pytest.raises(RuntimeError, match="no attention weights"):
+            measure_cross_attn_entropy(model, _entropy_loader(), "cpu", n_batches=1)
 
 
 class TestVisualAblations:
