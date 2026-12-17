@@ -135,6 +135,15 @@ python build_youtube_asl_h5.py --npz-dir ~/youtube_asl_poses \
 
 python build_segment_h5.py --npz-dir ~/youtube_asl_poses \
   --output youtube_asl_segments.h5
+
+# Optional: masked-pose pretraining, then initialize the seq2seq encoder.
+python train_temporal_encoder.py --data youtube_asl_poses.h5 \
+  --save-dir checkpoints_temporal --epochs 50
+
+python train_seq2seq.py --data youtube_asl_segments.h5 \
+  --save-dir runs/seq2seq_baseline \
+  --pretrained-encoder checkpoints_temporal/best_encoder_weights.pt \
+  --freeze-encoder --epochs 10
 ```
 
 The segment builder only makes a video-level train/val split. It cannot make

@@ -36,7 +36,8 @@ of improvement is backed by a saved metric artifact, not a printed line.
 **Status:** implemented in `train_seq2seq.py` — both encoder-only files and
 full pretraining checkpoints are accepted; the checkpoint records the encoder
 SHA-256 and freeze state, and a test verifies frozen weights do not move.
-A real training run demonstrating any improvement is still pending.
+The exact pretraining and fine-tuning commands are in the README. A real
+training run demonstrating any improvement is still pending.
 
 ### 2. Landmark → text inference path + a checkpoint
 
