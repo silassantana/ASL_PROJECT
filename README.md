@@ -26,7 +26,7 @@ path, and an honest record of what failed. See [RESULTS.md](RESULTS.md).
 | How2Sign official-split H5 (`build_how2sign_h5.py`) | Working | Preserves the official train/val/test split; train-only normalization statistics |
 | YouTube-ASL extraction (`scrape_youtube_asl.py`) | Working | Timestamp-sampled pose + caption caches; old stride-based caches must be re-extracted |
 | YouTube-ASL H5 builders (`build_youtube_asl_h5.py`, `build_segment_h5.py`) | Working | Video-level train/val split only — signer identity is not stored, so this is not signer-held-out |
-| Masked-pose pretraining (`train_temporal_encoder.py`) | Working | Self-supervised encoder pretraining; its weights are not yet loaded by the seq2seq baseline |
+| Masked-pose pretraining (`train_temporal_encoder.py`) | Working | Self-supervised encoder pretraining; `train_seq2seq.py` can initialize from its weights with `--pretrained-encoder` (optionally `--freeze-encoder`) |
 | Seq2seq baseline (`train_seq2seq.py`) | Working baseline | Landmark → English; validation BLEU-4/WER, `metrics.json`, resumable checkpoints. No retained trained model |
 | Evaluation (`scripts/evaluate_seq2seq.py`) | Working | SacreBLEU BLEU-4/BLEU-1 and jiwer WER; checkpoint normalization; visual ablations |
 | Smoke test (`scripts/smoke_train.py`) | Working | CPU-only synthetic run; proves the train/decode path, not translation quality |
@@ -68,9 +68,11 @@ YouTube-ASL video ───┤
                                         → Transformer decoder → English text
 ```
 
-The seq2seq encoder is currently trained from scratch; loading the pretrained
-encoder is [roadmap milestone 1](ROADMAP.md). The legacy CTC/gloss code was
-removed in the December 2026 cleanup.
+The seq2seq encoder defaults to training from scratch. Pass
+`--pretrained-encoder checkpoints_temporal/best_encoder_weights.pt` to
+initialize it from masked-pose pretraining, with optional `--freeze-encoder`;
+the checkpoint records the encoder file's SHA-256 and freeze state. The legacy
+CTC/gloss code was removed in the December 2026 cleanup.
 
 ## Quickstart
 
@@ -207,10 +209,10 @@ included.
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md) is the source of truth. The near-term order is: wire
-the pretrained encoder into fine-tuning, produce a real landmark → text
-checkpoint, trim the 1,629-dim input to the 426 real coordinates, then publish
-a small reproducible benchmark.
+[ROADMAP.md](ROADMAP.md) is the source of truth. The near-term order is:
+validate the now-supported pretrained-encoder initialization in a real run,
+produce a real landmark → text checkpoint, trim the 1,629-dim input to the 426
+real coordinates, then publish a small reproducible benchmark.
 
 ## Contributing
 

@@ -26,6 +26,7 @@ On Modal:
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -330,6 +331,38 @@ MODEL_CONFIG_KEYS = (
 )
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_pretrained_encoder(model: ASLSeq2Seq, path: str | Path) -> None:
+    """Load pretrained TemporalPoseEncoder weights into ``model.encoder``.
+
+    Accepts either ``best_encoder_weights.pt`` from
+    ``train_temporal_encoder.py`` or a full pretraining checkpoint whose
+    ``model_state_dict`` includes the mask head.  The mask head is ignored.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"pretrained encoder not found: {path}")
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if isinstance(state, dict) and "model_state_dict" in state:
+        state = state["model_state_dict"]
+    if not isinstance(state, dict):
+        raise ValueError(f"{path} is not an encoder state dict")
+    state = {k: v for k, v in state.items() if not k.startswith("mask_head.")}
+    try:
+        model.encoder.load_state_dict(state, strict=True)
+    except RuntimeError as exc:
+        raise ValueError(
+            f"pretrained encoder {path} is incompatible with the model configuration: {exc}"
+        ) from exc
+
+
 def load_checkpoint(checkpoint_path: str | Path, map_location: str | torch.device = "cpu") -> dict:
     """Load a checkpoint produced by the baseline trainer.
 
@@ -562,13 +595,32 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--amp",        action="store_true")
     parser.add_argument("--resume",     action="store_true")
     parser.add_argument("--seed",       type=int, default=42)
+    parser.add_argument("--pretrained-encoder", default="",
+                        help="best_encoder_weights.pt or TemporalPoseEncoder checkpoint to initialize from")
+    parser.add_argument("--freeze-encoder", action="store_true",
+                        help="Freeze the pretrained encoder (requires --pretrained-encoder)")
     args = parser.parse_args(argv)
 
     if args.epochs < 1:
         parser.error("--epochs must be at least 1")
     if args.max_tgt < 2:
         parser.error("--max-tgt must be at least 2 (it includes <sos> and <eos>)")
+    if args.freeze_encoder and not args.pretrained_encoder:
+        parser.error("--freeze-encoder requires --pretrained-encoder")
     ensure_metrics_available()
+
+    encoder_path = (
+        Path(args.pretrained_encoder).expanduser() if args.pretrained_encoder else None
+    )
+    encoder_init = {"pretrained": False, "sha256": None, "frozen": False}
+    if encoder_path is not None:
+        if not encoder_path.is_file():
+            parser.error(f"pretrained encoder not found: {encoder_path}")
+        encoder_init = {
+            "pretrained": True,
+            "sha256": _sha256_file(encoder_path),
+            "frozen": bool(args.freeze_encoder),
+        }
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -645,9 +697,26 @@ def main(argv: list[str] | None = None):
         dec_layers=args.dec_layers, num_heads=args.num_heads,
         dropout=args.dropout,
     ).to(device)
-    print(f"Parameters: {sum(p.numel() for p in model.parameters()):,}", flush=True)
+    if encoder_path is not None:
+        load_pretrained_encoder(model, encoder_path)
+        if args.freeze_encoder:
+            for parameter in model.encoder.parameters():
+                parameter.requires_grad = False
+        print(
+            f"Loaded pretrained encoder: {encoder_path} (frozen={args.freeze_encoder}, "
+            f"sha256={encoder_init['sha256'][:12]})",
+            flush=True,
+        )
+    print(
+        f"Parameters: {sum(p.numel() for p in model.parameters()):,} "
+        f"(trainable: {sum(p.numel() for p in model.parameters() if p.requires_grad):,})",
+        flush=True,
+    )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    optimizer = torch.optim.AdamW(
+        [parameter for parameter in model.parameters() if parameter.requires_grad],
+        lr=args.lr, weight_decay=0.01,
+    )
 
     def lr_lambda(epoch):
         if epoch < args.warmup_epochs:
@@ -666,6 +735,7 @@ def main(argv: list[str] | None = None):
         "input_features": POSE_DIM,
         "max_tgt": args.max_tgt,
         "max_src": args.max_src,
+        "encoder_init": encoder_init,
     }
     data_meta = {
         "path": str(args.data),

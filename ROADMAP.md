@@ -13,8 +13,9 @@ with validation metrics and resumable checkpoints. What is missing is a
 retained trained model and any evidence that landmark trajectories translate to
 English. Specifically:
 
-- the pretrained temporal encoder is saved but **never loaded** by a training
-  script;
+- the pretrained temporal encoder can now be loaded by `train_seq2seq.py`
+  (`--pretrained-encoder`, optional `--freeze-encoder`), but no retained run
+  yet shows that initialization helps;
 - there is **no trained landmark → text model**;
 - there is **no reproducible benchmark** (no retained data, checkpoints, or
   metric logs — see [RESULTS.md](RESULTS.md)).
@@ -32,7 +33,10 @@ freeze or unfreeze it and to report the source of the weights.
 load path is covered by a test; the exact command is documented; and any claim
 of improvement is backed by a saved metric artifact, not a printed line.
 
-**Status:** not started. This is the highest-value next step.
+**Status:** implemented in `train_seq2seq.py` — both encoder-only files and
+full pretraining checkpoints are accepted; the checkpoint records the encoder
+SHA-256 and freeze state, and a test verifies frozen weights do not move.
+A real training run demonstrating any improvement is still pending.
 
 ### 2. Landmark → text inference path + a checkpoint
 
@@ -144,6 +148,9 @@ accuracy claim until milestone 4 exists for that language.
   normalization and `max_src` part of the evaluation/inference contract, and
   made resume validate the run identity and restore RNG/scaler state.
 - CI now runs on every push and pull request.
+- Added optional pretrained temporal-encoder initialization to the seq2seq
+  baseline (`--pretrained-encoder`, `--freeze-encoder`), with run-identity
+  hashing and a frozen-weight regression test.
 
 ## Explicit non-goals / do not repeat
 

@@ -145,9 +145,11 @@ Notes:
 - `train_seq2seq.py` selects the best checkpoint by validation BLEU-4 / WER
   (implemented with `sacrebleu` and `jiwer`) and writes `metrics.json`,
   `best_checkpoint.pt` and `latest_checkpoint.pt`.
-- The attention-entropy ratio is now a diagnostic only. The pretrained encoder
-  from `train_temporal_encoder.py` is **not** yet loaded by the seq2seq
-  baseline; wiring it in is [roadmap milestone 1](ROADMAP.md).
+- The attention-entropy ratio is now a diagnostic only. The seq2seq baseline
+  can initialize from the pretrained encoder with
+  `--pretrained-encoder checkpoints_temporal/best_encoder_weights.pt`
+  (optionally `--freeze-encoder`), but no retained run has yet measured
+  whether that helps.
 - `scripts/evaluate_seq2seq.py` uses the checkpoint's training normalization
   and `max_src`; it refuses an H5 whose train statistics differ.
 - The How2Sign segment builder computes normalization from training frames only.

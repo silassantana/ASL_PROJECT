@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -13,7 +14,9 @@ import torch
 from torch import nn
 
 from train_seq2seq import (
+    ASLSeq2Seq,
     apply_visual_ablation,
+    load_pretrained_encoder,
     main as train_main,
     measure_cross_attn_entropy,
 )
@@ -237,3 +240,63 @@ class TestTrainerAndEvaluatorRoundtrip:
         metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
         assert len(metrics["epochs"]) == 2
         assert metrics["best"]["epoch"] in (1, 2)
+
+    def test_pretrained_encoder_is_loaded_and_can_be_frozen(self, toy_segment_h5, tmp_path):
+        data = toy_segment_h5(n_train=4, n_val=2, seed=23)
+        donor = ASLSeq2Seq(
+            vocab_size=len(data["vocab"]), input_dim=1629, hidden_dim=16,
+            enc_layers=1, dec_layers=1, num_heads=4, dropout=0.0,
+        )
+        encoder_state = {k: v.detach().clone() for k, v in donor.encoder.state_dict().items()}
+        encoder_path = tmp_path / "encoder.pt"
+        torch.save(encoder_state, encoder_path)
+        run_dir = tmp_path / "frozen_encoder_run"
+
+        rc = train_main([
+            "--data", str(data["path"]),
+            "--save-dir", str(run_dir),
+            "--epochs", "1",
+            "--batch-size", "2",
+            "--grad-accum", "1",
+            "--hidden-dim", "16",
+            "--enc-layers", "1",
+            "--dec-layers", "1",
+            "--num-heads", "4",
+            "--max-vocab", "20",
+            "--warmup-epochs", "0",
+            "--num-workers", "0",
+            "--seed", "0",
+            "--pretrained-encoder", str(encoder_path),
+            "--freeze-encoder",
+        ])
+        assert rc == 0
+
+        checkpoint = torch.load(
+            run_dir / "best_checkpoint.pt", map_location="cpu", weights_only=True,
+        )
+        init = checkpoint["config"]["encoder_init"]
+        assert init["pretrained"] is True
+        assert init["frozen"] is True
+        assert init["sha256"] == hashlib.sha256(encoder_path.read_bytes()).hexdigest()
+        for key, value in encoder_state.items():
+            assert torch.equal(checkpoint["model_state"][f"encoder.{key}"], value)
+
+        other = ASLSeq2Seq(
+            vocab_size=len(data["vocab"]), input_dim=1629, hidden_dim=8,
+            enc_layers=1, dec_layers=1, num_heads=4, dropout=0.0,
+        )
+        with pytest.raises(ValueError, match="incompatible"):
+            load_pretrained_encoder(other, encoder_path)
+
+        # A full pretraining checkpoint stores model_state_dict with the mask
+        # head; that head is stripped before loading.
+        full_path = tmp_path / "pretrain_checkpoint.pt"
+        state_with_mask = {**encoder_state, "mask_head.0.weight": torch.zeros(1)}
+        torch.save({"model_state_dict": state_with_mask, "epoch": 1}, full_path)
+        fresh = ASLSeq2Seq(
+            vocab_size=len(data["vocab"]), input_dim=1629, hidden_dim=16,
+            enc_layers=1, dec_layers=1, num_heads=4, dropout=0.0,
+        )
+        load_pretrained_encoder(fresh, full_path)
+        for key, value in encoder_state.items():
+            assert torch.equal(fresh.encoder.state_dict()[key], value)
