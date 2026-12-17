@@ -1,5 +1,10 @@
 # Results
 
+> **Scope:** this page covers the MediaPipe landmark → text pipeline. A separate
+> MoGloss/How2Sign name-selection research pilot is described in
+> [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md). Its numbers are not
+> a benchmark and are not part of the claims below.
+
 ## No reproducible benchmark yet.
 
 This is deliberate, not modesty. There is currently **no trained

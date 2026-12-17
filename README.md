@@ -19,6 +19,18 @@ record of what failed. The code is still a flat collection of research scripts
 (31 root-level Python files, ~14.2k LOC) from a solo project; the revival adds
 packaging, tests, and docs around the parts that work.
 
+### Separate MoGloss/How2Sign research pilot
+
+A separate research track adapts the upstream MoGloss motion encoder and
+T5-base to How2Sign setting A. It does not share the MediaPipe landmark
+pipeline above and has not produced a consumer-ready translator. The first
+name-selection pilot reported inflated "extra name" counts because the
+name-extraction rule counted contractions such as `I'm` as proper names. The
+metric and manifest builder were corrected, and corrected seed-0 retraining is
+paused at its step-205 checkpoint; no final corrected result exists yet. See
+[docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) for the setup,
+corrected seed-0 rescoring, and current status.
+
 ## Status and what works today
 
 | Component | State | Notes |
@@ -30,6 +42,7 @@ packaging, tests, and docs around the parts that work.
 | CPU smoke test (`scripts/smoke_train.py`) | Working (new) | Deterministic toy training run on synthetic poses; no data or GPU needed |
 | Landmark → text inference (`scripts/infer_landmarks.py`) | Experimental (new) | CLI exists; no real checkpoint exists yet |
 | Webcam demo (`scripts/webcam_demo.py`) | Experimental (new) | CPU webcam loop, experimental; no trained model behind it |
+| MoGloss/How2Sign name-selection pilot (separate) | In progress | Corrected metric and manifests; seed-0 retrain paused at step 205; no final corrected result yet. See [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
 | Pretrained encoder wired into fine-tuning | Roadmap | The encoder is saved but not loaded by any training script |
 | Reproducible benchmark | None yet | See [RESULTS.md](RESULTS.md) |
 | Libras support | Roadmap | See [ROADMAP.md](ROADMAP.md) |
@@ -120,7 +133,7 @@ acquisition in [THIRD_PARTY.md](THIRD_PARTY.md). No data is included.
 | `diagnose_recognizer.py`, `clip_retrieval_probe.py`, `mediapipe_collapse_probe.py` | Diagnostics used to show why the old pipelines failed |
 | `scripts/` | CPU smoke test, inference CLI, experimental webcam demo |
 | `tests/`, `.github/workflows/ci.yml` | CPU tests and CI |
-| `docs/` | Detailed docs, including [FAILED_APPROACHES.md](docs/FAILED_APPROACHES.md) |
+| `docs/` | Detailed docs, including [FAILED_APPROACHES.md](docs/FAILED_APPROACHES.md) and [MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
 
 The other ~21 root-level scripts are abandoned How2Sign/ASL Citizen
 experiments. They are kept for provenance but are not part of the current
@@ -151,7 +164,8 @@ not redistributed here.
 - **YouTube-ASL** — Google Research, CC BY 4.0. ~11k videos / 984 hours.
   The repo ships the official video-ID list; videos are downloaded with
   `yt-dlp` and stay subject to YouTube's terms.
-- **How2Sign** — CC BY-NC 4.0, research use only; used pre-revival.
+- **How2Sign** — CC BY-NC 4.0, research use only; used pre-revival and in the
+  current MoGloss name-selection research pilot.
 - **ASL Citizen** — community-sourced isolated-sign dataset, research terms;
   used pre-revival.
 
