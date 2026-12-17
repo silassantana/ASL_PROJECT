@@ -53,14 +53,14 @@ validation split.
 
 Caveats for the table:
 
-- BLEU came from an in-house, no-smoothing implementation
-  (`train_transformer_encdec.py:26-58`) that returns `0.0` when any n-gram count
-  is zero; WER was over gloss tokens, not English text
-  (`train_transformer_encdec.py:61-79`). Neither was validated against
+- BLEU came from an in-house, no-smoothing implementation (in the removed
+  pre-revival trainer) that returns `0.0` when any n-gram count is zero; WER
+  was over gloss tokens, not English text. Neither was validated against
   `sacrebleu` or `jiwer`.
 - No held-out test split was used, and no metric log was kept.
-- A "29% accuracy on 20 signs" note in `extract_how2sign_landmarks.py` refers to
-  a different isolated-sign experiment. It also has no retained artifact.
+- A "29% accuracy on 20 signs" note in an old extraction script (since removed
+  from the tree) refers to a different isolated-sign experiment. It also has
+  no retained artifact.
 
 Do not compare these numbers to published sign-language translation work. They
 are not comparable: the split, the metric implementation, and the data differ,
@@ -115,55 +115,45 @@ small and learnable by design, so saturation is expected; it proves plumbing,
 not ASL ability. The absolute values are meaningless for ASL — the inputs and
 targets are synthetic tensors, not real signing data.
 
-## How to reproduce a full run (data required)
+## Current baseline (data required)
 
-These commands exercise the real pipeline. They require YouTube-ASL data and
-(except for the scraper and H5 builders) a GPU to finish in reasonable time.
-They produce a **diagnostic** result (cross-attention entropy), not a benchmark.
+The primary current path is the official How2Sign split. It needs How2Sign
+data and, for a real run, a GPU. The baseline now writes machine-readable
+validation metrics and resumable checkpoints, but no trained checkpoint is
+retained in this repository, so it is still not a reproducible benchmark.
 
 ```bash
-# 1. Acquire YouTube-ASL poses + captions (long-running; see THIRD_PARTY.md)
-python scrape_youtube_asl.py \
-  --ids youtube_asl_video_ids.txt \
-  --output-dir ~/youtube_asl_poses \
-  --resume
+python extract_how2sign_poses.py \
+  --data-dir /path/to/how2sign --cache-dir /path/to/pose_cache \
+  --splits train,val,test
 
-# 2. Build the video-level H5 for self-supervised pretraining
-python build_youtube_asl_h5.py \
-  --npz-dir ~/youtube_asl_poses \
-  --output youtube_asl_poses.h5
+python build_how2sign_h5.py \
+  --data-dir /path/to/how2sign --cache-dir /path/to/pose_cache \
+  --output how2sign_segments.h5
 
-# 3. Masked-pose pretraining (saves best_encoder_weights.pt)
-python train_temporal_encoder.py \
-  --data youtube_asl_poses.h5 \
-  --save-dir checkpoints_temporal \
-  --epochs 50
+python train_seq2seq.py \
+  --data how2sign_segments.h5 --save-dir runs/seq2seq_baseline --epochs 10
 
-# 4. Build the segment-level H5 for seq2seq (video-level train/val split)
-python build_segment_h5.py \
-  --npz-dir ~/youtube_asl_poses \
-  --output youtube_asl_segments.h5
-
-# 5. Diagnostic seq2seq run: prints BLEU-1 and cross-attention entropy per epoch
-python train_seq2seq_diagnostic.py \
-  --data youtube_asl_segments.h5 \
-  --save-dir checkpoints_seq2seq_diag \
-  --epochs 10
+python scripts/evaluate_seq2seq.py \
+  --data how2sign_segments.h5 \
+  --checkpoint runs/seq2seq_baseline/best_checkpoint.pt \
+  --split test --metrics-out runs/seq2seq_baseline/test_metrics.json
 ```
 
 Notes:
 
-- Step 5 is explicitly a **diagnostic** (`train_seq2seq_diagnostic.py:1-20`):
-  it is meant to answer "is the encoder contributing signal?", not to produce a
-  translator. A cross-attention entropy ratio near 1.0 means the decoder is
-  ignoring the encoder; below 0.8 is the signal the project is looking for.
-- It writes `best_checkpoint.pt` and `latest_checkpoint.pt` but only prints
-  metrics — no JSON/CSV is produced. That is part of why this is not a
-  benchmark.
-- The pretrained encoder from step 3 is **not** loaded in step 5. Wiring it in
-  is [roadmap milestone 1](ROADMAP.md).
-- Hardcoded personal paths in some legacy scripts do not affect this path; the
-  five scripts above take their inputs via CLI flags.
+- `train_seq2seq.py` selects the best checkpoint by validation BLEU-4 / WER
+  (implemented with `sacrebleu` and `jiwer`) and writes `metrics.json`,
+  `best_checkpoint.pt` and `latest_checkpoint.pt`.
+- The attention-entropy ratio is now a diagnostic only. The pretrained encoder
+  from `train_temporal_encoder.py` is **not** yet loaded by the seq2seq
+  baseline; wiring it in is [roadmap milestone 1](ROADMAP.md).
+- `scripts/evaluate_seq2seq.py` uses the checkpoint's training normalization
+  and `max_src`; it refuses an H5 whose train statistics differ.
+- The How2Sign segment builder computes normalization from training frames only.
+- The older YouTube-ASL path remains available for a larger corpus. Its caches
+  must have been written after the December 2026 time-grid fix; the segment
+  split is video-level only and is not signer-held-out.
 
 ## What would make a result reproducible
 

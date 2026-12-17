@@ -57,7 +57,7 @@ from how2sign_data import (  # noqa: E402
 )
 
 
-def _cache_ok(path: Path, target_fps: float) -> bool:
+def _cache_ok(path: Path, target_fps: float, model_complexity: int = 1) -> bool:
     """Return True only for a complete, shape-consistent per-video cache.
 
     Caches are written to a temporary file and then atomically moved into
@@ -70,9 +70,11 @@ def _cache_ok(path: Path, target_fps: float) -> bool:
         return False
     try:
         with np.load(path, allow_pickle=False) as cached:
-            if "landmarks" not in cached or "target_fps" not in cached:
+            if not {"landmarks", "target_fps", "model_complexity"}.issubset(cached.files):
                 return False
             if abs(float(cached["target_fps"]) - float(target_fps)) > 1e-6:
+                return False
+            if int(cached["model_complexity"]) != int(model_complexity):
                 return False
             landmarks = cached["landmarks"]
             if landmarks.ndim != 2 or landmarks.shape[1] != 543 or landmarks.shape[0] < 2:
@@ -97,7 +99,7 @@ def extract_one(task: tuple) -> dict:
     video_name, video_path, cache_path, overwrite, target_fps, model_complexity = task
     cache_path = Path(cache_path)
     t0 = time.perf_counter()
-    if not overwrite and _cache_ok(cache_path, target_fps):
+    if not overwrite and _cache_ok(cache_path, target_fps, model_complexity):
         return {"video_name": video_name, "status": "skipped", "seconds": 0.0}
 
     try:
@@ -185,6 +187,7 @@ def extract_one(task: tuple) -> dict:
         source_fps=np.float32(source_fps),
         target_fps=np.float32(target_fps),
         source_frames=np.int64(source_frames),
+        model_complexity=np.int64(model_complexity),
     )
     # Flush the compressed file before the atomic rename so a power loss leaves
     # either a complete cache or no cache, not a fully named but half-written one.
@@ -283,7 +286,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("no videos selected")
 
     if args.check_only:
-        missing = [name for name in selected if not _cache_ok(cache_dir / cache_filename(name), args.target_fps)]
+        missing = [
+            name for name in selected
+            if not _cache_ok(cache_dir / cache_filename(name), args.target_fps, args.model_complexity)
+        ]
         complete = len(selected) - len(missing)
         print(
             f"cache check: {complete}/{len(selected)} valid"

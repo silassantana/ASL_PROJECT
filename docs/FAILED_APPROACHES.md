@@ -4,6 +4,10 @@ This is the detailed record behind the short "what we learned" section in the
 [README](../README.md). It covers the supervised pipelines that were tried
 before the revival, why they failed, and the diagnostics used to establish that.
 
+The scripts named below were removed from the active tree in the 2026-12
+cleanup; their names refer to git history. The failure record is kept because
+it is the most useful evidence about what not to repeat.
+
 > **All numbers on this page are historical and not reproducible from this
 > repository.** They were measured in runs whose checkpoints, datasets, and logs
 > were not retained: the training data lived on a private Modal volume, the H5
@@ -130,7 +134,7 @@ the historical outputs are not verifiable.
 | Diagnostic | File | What it measures | Historical observation |
 |---|---|---|---|
 | Zero-ablation | `train_asl2text_t5.py` (`--ablate-visual zero\|shuffle`) | Metrics when visual features are zeroed or batch-shuffled before the encoder | Identical BLEU/WER with real and zeroed features |
-| Cross-attention entropy ratio | `diagnose_recognizer.py`; `train_seq2seq_diagnostic.py::measure_cross_attn_entropy` | `mean_entropy / log(src_len)` over decoder cross-attention. 1.0 = uniform (encoder ignored); near 0 = peaked | 0.984 for both failed pipelines |
+| Cross-attention entropy ratio | `diagnose_recognizer.py`; `train_seq2seq.py::measure_cross_attn_entropy` | `mean_entropy / log(src_len)` over decoder cross-attention. 1.0 = uniform (encoder ignored); near 0 = peaked | 0.984 for both failed pipelines |
 | CLIP retrieval probe | `clip_retrieval_probe.py` (Modal-only) | Top-1/top-5 retrieval between mean-pooled CLIP frame features and CLIP text embeddings of paired sentences | Near chance; diagonal–off-diagonal gap ≈ 0.0010 |
 | Representation-collapse probe | `mediapipe_collapse_probe.py` | Spread of pairwise cosine similarities for CLIP features vs landmark+motion features | CLIP features were tightly collapsed; landmark+motion features varied more (historical observation, no saved output) |
 
@@ -163,7 +167,7 @@ saved, and none of the reported numbers has a recorded seed or command.
 **What changed because of this:** the project moved to YouTube-ASL landmark
 trajectories, video-level train/val splits, masked-pose self-supervised
 pretraining (`train_temporal_encoder.py`), and a short diagnostic seq2seq
-trainer (`train_seq2seq_diagnostic.py`) whose main output is the same attention
+trainer (`train_seq2seq.py`) whose main output is the same attention
 entropy metric. See the [README](../README.md) and [ROADMAP](../ROADMAP.md).
 
 If you rebuild any of these pipelines, run the zero-ablation check first: if the

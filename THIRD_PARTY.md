@@ -12,9 +12,12 @@ to obtain the data.
   repository copied `LICENSE` and `CODE_OF_CONDUCT.md` verbatim from
   [microsoft/ASL-citizen-code](https://github.com/microsoft/ASL-citizen-code)
   (MIT-licensed, © Microsoft Corporation), and used the ASL Citizen baseline
-  setup as scaffolding. Both copied files were replaced in the 2026-11 revival.
-  Any remaining code derived from that project remains under the MIT license
-  with Microsoft's copyright notice.
+  setup as scaffolding. Both copied files were replaced in the 2026-11 revival;
+  the old gloss pipeline was removed in the 2026-12 cleanup. No Microsoft code
+  is knowingly part of the active tree.
+- **MoGloss** — [hongrui16/MoGloss](https://github.com/hongrui16/MoGloss),
+  MIT License. Used upstream (not vendored here) for the separate name-selection
+  research pilot described in [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md).
 - **Python dependencies** (PyTorch, MediaPipe, h5py, NumPy, T5 via
   `transformers`, OpenCV, yt-dlp, etc.) keep their own licenses. Optional
   dependencies are declared as extras in [pyproject.toml](pyproject.toml).
@@ -24,8 +27,8 @@ to obtain the data.
 | Dataset | Source | Used for | Terms |
 |---|---|---|---|
 | **YouTube-ASL** | Google Research — Uthus, Tanzer & Georg, *YouTube-ASL: A Large-Scale, Open-Domain American Sign Language–English Parallel Corpus* (2023) | Landmark trajectories + English captions; the primary dataset of the current pipeline | CC BY 4.0. Videos stay on YouTube and remain subject to YouTube's Terms of Service |
-| **How2Sign** | Duarte et al., *How2Sign: A Large-Scale Multimodal Dataset for Continuous American Sign Language* (CVPR 2021) | Earlier continuous signing experiments (landmarks, CLIP features, gloss recognition) | CC BY-NC 4.0 — non-commercial, **research use only** |
-| **ASL Citizen** | Desai et al., *ASL Citizen: A Community-Sourced Dataset for Advancing Isolated Sign Language Recognition* (2023), Microsoft Research | Earlier isolated-sign and gloss-vocabulary experiments | Community-sourced dataset released for research; see the official project page and dataset license |
+| **How2Sign** | Duarte et al., *How2Sign: A Large-Scale Multimodal Dataset for Continuous American Sign Language* (CVPR 2021) | Current official-split seq2seq baseline and separate MoGloss pilot | CC BY-NC 4.0 — non-commercial, **research use only** |
+| **ASL Citizen** | Desai et al., *ASL Citizen: A Community-Sourced Dataset for Advancing Isolated Sign Language Recognition* (2023), Microsoft Research | Pre-revival experiments only; no files remain in the tree | Microsoft Research dataset terms; see the official project page |
 
 ### YouTube-ASL
 
@@ -82,11 +85,9 @@ vocabulary work. Obtain it from the
 [Microsoft Research project page](https://www.microsoft.com/en-us/research/project/asl-citizen/),
 read the dataset license there, and cite the paper if you use it.
 
-`data_csv/gloss_dict.csv` in this repository is a gloss ↔ English-word mapping
-derived from the ASL Citizen annotation vocabulary and retained because the
-historical training scripts reference a gloss vocabulary. It contains no
-per-video data. The large per-video ASL Citizen split CSVs that were previously
-committed were removed from version control in the revival.
+The former ASL Citizen-derived gloss mapping was removed from the tree in the
+2026-12 cleanup. No ASL Citizen annotation vocabulary, per-video split CSVs, or
+other ASL Citizen-derived files remain.
 
 If you use ASL Citizen, cite:
 
@@ -129,8 +130,9 @@ the dataset's license permits redistribution.
    been removed or changed since the dataset was released.
 
 2. **How2Sign** — request and download from <https://how2sign.github.io/>,
-   following its research-only CC BY-NC 4.0 terms. The old How2Sign scripts are
-   kept for reference but are not part of the current pipeline.
+   following its research-only CC BY-NC 4.0 terms. The current
+   `extract_how2sign_poses.py` and `build_how2sign_h5.py` implement the
+   official-split baseline path.
 
 3. **ASL Citizen** — request it from the
    [Microsoft Research project page](https://www.microsoft.com/en-us/research/project/asl-citizen/)

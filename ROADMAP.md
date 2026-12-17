@@ -7,10 +7,11 @@ records what is actually reproducible today.
 
 ## Where the project is
 
-The data path is real: YouTube-ASL videos → MediaPipe landmark trajectories →
-HDF5 datasets → masked-pose pretraining → a small diagnostic seq2seq trainer.
-What is missing is the join between those pieces and any evidence that
-landmark trajectories translate to English. Specifically:
+The data path is real: How2Sign (official split) and YouTube-ASL videos →
+MediaPipe landmark trajectories → HDF5 datasets → a small seq2seq baseline
+with validation metrics and resumable checkpoints. What is missing is a
+retained trained model and any evidence that landmark trajectories translate to
+English. Specifically:
 
 - the pretrained temporal encoder is saved but **never loaded** by a training
   script;
@@ -23,7 +24,7 @@ landmark trajectories translate to English. Specifically:
 ### 1. Wire the pretrained temporal encoder into fine-tuning
 
 `train_temporal_encoder.py` saves `best_encoder_weights.pt`, but
-`train_seq2seq_diagnostic.py` constructs a fresh encoder and trains from
+`train_seq2seq.py` constructs a fresh encoder and trains from
 scratch. Load the pretrained encoder in the seq2seq trainer, with options to
 freeze or unfreeze it and to report the source of the weights.
 
@@ -80,8 +81,9 @@ saved as JSON/CSV and committed or published; the README links to the result;
 and the comparison to published sign-language translation work is stated
 honestly (data size, split, and metric differences included).
 
-**Status:** not started. Until this exists, no number in this project should be
-called a benchmark.
+**Status:** the official-split H5 builder, evaluator and machine-readable
+metrics now exist, but no trained checkpoint or retained run exists yet.
+Until this is complete, no number in this project should be called a benchmark.
 
 ### 5. Webcam demo hardening
 
@@ -95,7 +97,8 @@ measured latency is recorded; errors (no camera, no checkpoint, hands out of
 frame) are handled or explained; and the README describes it as experimental
 without implying a working translator.
 
-**Status:** experimental, being added in this revival.
+**Status:** experimental scaffolding exists; the live path is unvalidated and
+there is no trained model behind it.
 
 ### 6. Libras support
 
@@ -126,6 +129,21 @@ accuracy claim until milestone 4 exists for that language.
   426-coordinate representation.
 - Experimental inference CLI and webcam demo scaffolding added
   (`scripts/`), explicitly not yet backed by a trained model.
+
+## Done in the 2026-12 cleanup
+
+- Removed the failed CLIP/I3D/gloss pipelines, deprecated diagnostics, old
+  YouTube transcript/feature tooling, and the ASL Citizen-derived gloss
+  dictionary from the active tree. Their record remains in
+  [docs/FAILED_APPROACHES.md](docs/FAILED_APPROACHES.md) and git history.
+- Added the How2Sign official-split extractor and H5 builder, the evaluation
+  CLI with SacreBLEU/jiwer metrics, and a real validation-selected baseline.
+- Fixed YouTube-ASL timestamps: both data paths now sample by time and store
+  source-FPS metadata instead of using an integer stride.
+- Hardened checkpoint loading (`weights_only=True`), made checkpoint
+  normalization and `max_src` part of the evaluation/inference contract, and
+  made resume validate the run identity and restore RNG/scaler state.
+- CI now runs on every push and pull request.
 
 ## Explicit non-goals / do not repeat
 

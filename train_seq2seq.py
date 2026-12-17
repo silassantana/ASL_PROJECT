@@ -16,7 +16,7 @@ The historical cross-attention entropy ratio is still printed as a diagnostic,
 but it is not the objective and not a quality metric.
 
 Usage:
-  python train_seq2seq_diagnostic.py \
+  python train_seq2seq.py \
     --data youtube_asl_segments.h5 \
     --save-dir checkpoints_seq2seq_baseline \
     --epochs 10
@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 import os
+import random
 import sys
 import time
 from collections import Counter
@@ -332,12 +333,11 @@ MODEL_CONFIG_KEYS = (
 def load_checkpoint(checkpoint_path: str | Path, map_location: str | torch.device = "cpu") -> dict:
     """Load a checkpoint produced by the baseline trainer.
 
-    Evaluation needs the optimizer/scheduler payload when resuming, so this
-    intentionally uses ``weights_only=False``.  Only load checkpoints you
-    trust.
+    Uses ``weights_only=True`` so a shared checkpoint cannot execute arbitrary
+    pickle code.  Checkpoints contain tensors and primitive containers only.
     """
     path = Path(checkpoint_path)
-    checkpoint = torch.load(path, map_location=map_location, weights_only=False)
+    checkpoint = torch.load(path, map_location=map_location, weights_only=True)
     if not isinstance(checkpoint, dict):
         raise ValueError(f"{path} is not a checkpoint dict (got {type(checkpoint).__name__})")
     missing = [key for key in ("model_state", "vocab", "config") if key not in checkpoint]
@@ -572,6 +572,7 @@ def main(argv: list[str] | None = None):
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
+    random.seed(args.seed)
 
     save_dir = Path(args.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -664,6 +665,7 @@ def main(argv: list[str] | None = None):
         "num_heads": args.num_heads,
         "input_features": POSE_DIM,
         "max_tgt": args.max_tgt,
+        "max_src": args.max_src,
     }
     data_meta = {
         "path": str(args.data),
@@ -681,8 +683,30 @@ def main(argv: list[str] | None = None):
     # -----------------------------------------------------------------------
     start_epoch = 1
     ckpt_path = save_dir / "latest_checkpoint.pt"
-    if args.resume and ckpt_path.exists():
+    if args.resume and not ckpt_path.exists():
+        parser.error(f"--resume was set but {ckpt_path} does not exist")
+    if args.resume:
         ckpt = load_checkpoint(ckpt_path, device)
+        if ckpt.get("config") != model_config:
+            raise SystemExit(
+                "resume checkpoint config does not match current arguments; "
+                "start a new run or restore the original configuration"
+            )
+        saved_data = ckpt.get("data") or {}
+        for key in ("train_segments", "val_segments"):
+            if key in saved_data and int(saved_data[key]) != data_meta[key]:
+                raise SystemExit(
+                    f"resume checkpoint data count mismatch for {key}: "
+                    f"{saved_data[key]} != {data_meta[key]}"
+                )
+        if "vocab" in ckpt and ckpt["vocab"] != vocab:
+            raise SystemExit("resume checkpoint vocabulary does not match current training texts")
+        if "normalization" in ckpt:
+            saved_norm = ckpt["normalization"]
+            if not (
+                np.allclose(saved_norm["mean"], mean) and np.allclose(saved_norm["std"], std)
+            ):
+                raise SystemExit("resume checkpoint normalization does not match current H5")
         model.load_state_dict(ckpt["model_state"])
         optimizer.load_state_dict(ckpt["optimizer"])
         scheduler.load_state_dict(ckpt["scheduler"])
@@ -692,6 +716,19 @@ def main(argv: list[str] | None = None):
         best_epoch = ckpt.get("best_epoch")
         best_val = ckpt.get("best_val")
         history = list(ckpt.get("history", []))
+        rng_state = ckpt.get("rng_state")
+        if rng_state is not None:
+            random.setstate(rng_state["python"])
+            np_state = rng_state["numpy"]
+            np.random.set_state((
+                np_state[0], np.asarray(np_state[1], dtype=np.uint32),
+                int(np_state[2]), int(np_state[3]), float(np_state[4]),
+            ))
+            torch.set_rng_state(rng_state["torch"])
+            if device.type == "cuda" and rng_state.get("cuda") is not None:
+                torch.cuda.set_rng_state_all(rng_state["cuda"])
+        if "scaler_state" in ckpt and ckpt["scaler_state"] is not None:
+            scaler.load_state_dict(ckpt["scaler_state"])
         print(
             f"Resumed from epoch {start_epoch - 1}; best BLEU-4={best_bleu}",
             flush=True,
@@ -761,12 +798,14 @@ def main(argv: list[str] | None = None):
             "elapsed_s": float(elapsed),
         })
 
+        numpy_rng = np.random.get_state()
         payload = {
             "model_state": model.state_dict(),
             "vocab": vocab,
             "config": model_config,
             "source": "train_seq2seq_baseline",
             "epoch": epoch,
+            "data": data_meta,
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
             "best_bleu": best_bleu,
@@ -779,6 +818,16 @@ def main(argv: list[str] | None = None):
                 "mean": mean.tolist(),
                 "std": std.tolist(),
             },
+            "rng_state": {
+                "python": random.getstate(),
+                "numpy": [
+                    numpy_rng[0], numpy_rng[1].tolist(),
+                    int(numpy_rng[2]), int(numpy_rng[3]), float(numpy_rng[4]),
+                ],
+                "torch": torch.get_rng_state(),
+                "cuda": torch.cuda.get_rng_state_all() if device.type == "cuda" else None,
+            },
+            "scaler_state": scaler.state_dict(),
         }
         torch.save(payload, ckpt_path)
         if is_best:

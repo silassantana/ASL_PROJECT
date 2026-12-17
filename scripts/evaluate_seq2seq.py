@@ -24,11 +24,13 @@ literature numbers.  See ``asl_metrics.py``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
 
 import h5py
+import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
@@ -37,7 +39,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from asl_metrics import compute_metrics, ensure_metrics_available  # noqa: E402
-from train_seq2seq_diagnostic import (  # noqa: E402
+from train_seq2seq import (  # noqa: E402
     POSE_DIM,
     SegmentDataset,
     build_model_from_checkpoint,
@@ -62,7 +64,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Optional JSONL with one prediction/reference per line")
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--num-workers", type=int, default=0)
-    parser.add_argument("--max-src", type=int, default=600)
+    parser.add_argument(
+        "--max-src", type=int, default=None,
+        help="Max source frames (default: checkpoint max_src, or 600 for legacy checkpoints)",
+    )
     parser.add_argument("--max-len", type=int, default=None,
                         help="Max decoded tokens (default: checkpoint config max_tgt)")
     parser.add_argument("--ablate-visual", choices=("none", "zero", "shuffle"), default="none",
@@ -95,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     if max_len is None:
         max_len = int(config.get("max_tgt", DEFAULT_MAX_LEN))
     max_len = min(int(max_len), MAX_DECODE_LEN)
+    max_src = args.max_src
+    if max_src is None:
+        max_src = int(config.get("max_src", 600))
 
     with h5py.File(args.data, "r") as f:
         if args.split not in f or "n" not in f[args.split]:
@@ -102,14 +110,30 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(
                 f"split {args.split!r} not found in {args.data}; available: {available}"
             )
-        mean = f["stats/mean"][:]
-        std = f["stats/std"][:]
+        h5_mean = np.asarray(f["stats/mean"][:], dtype=np.float32)
+        h5_std = np.asarray(f["stats/std"][:], dtype=np.float32)
+
+    normalized_from_checkpoint = checkpoint.get("normalization")
+    if normalized_from_checkpoint is not None:
+        mean = np.asarray(normalized_from_checkpoint["mean"], dtype=np.float32)
+        std = np.asarray(normalized_from_checkpoint["std"], dtype=np.float32)
+        if mean.shape != h5_mean.shape or std.shape != h5_std.shape:
+            raise SystemExit("checkpoint normalization shape does not match the H5 stats")
+        if not (np.allclose(mean, h5_mean) and np.allclose(std, h5_std)):
+            raise SystemExit(
+                "checkpoint normalization differs from this H5's train stats; "
+                "refusing to mix feature scalings (use the H5 that trained the checkpoint)"
+            )
+        normalization_source = "checkpoint"
+    else:
+        mean, std = h5_mean, h5_std
+        normalization_source = "h5"
 
     dataset = SegmentDataset(
         args.data,
         args.split,
         checkpoint["vocab"],
-        max_src_frames=args.max_src,
+        max_src_frames=max_src,
         max_tgt_tokens=int(config.get("max_tgt", DEFAULT_MAX_LEN)),
         mean=mean,
         std=std,
@@ -144,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
         "checkpoint": str(Path(args.checkpoint)),
         "checkpoint_epoch": checkpoint.get("epoch"),
         "checkpoint_source": checkpoint.get("source"),
+        "max_src": max_src,
+        "normalization_source": normalization_source,
+        "normalization_sha256": hashlib.sha256(mean.tobytes() + std.tobytes()).hexdigest(),
         "model_config": config,
         "data": str(Path(args.data)),
         "normalization": "lowercase; punctuation stripped; SacreBLEU tokenize=none",

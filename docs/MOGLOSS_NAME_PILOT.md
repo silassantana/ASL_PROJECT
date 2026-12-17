@@ -9,6 +9,12 @@ How2Sign release to test whether selecting training clips that contain
 name-like tokens improves proper-name recall in ASL → English translation.
 It does not yet provide a working translator or a production checkpoint.
 
+**Scope:** this is an external research status note, not a reproducible result.
+The pilot's name-scoring code, manifest builder, predictions, checkpoints and
+logs are not part of this repository; the numbers below cannot currently be
+rerun from the repo. The active in-repo baseline is the How2Sign seq2seq path
+in [README.md](../README.md).
+
 ## Setup
 
 - **Data:** How2Sign setting A; 31,044 training clips and the official 2,343-clip
@@ -21,8 +27,8 @@ It does not yet provide a working translator or a production checkpoint.
 - **Upstream revision:** MoGloss commit
   `4b5a13fef87d605f410c42748441ebd95970400d`.
 
-No dataset, derived manifest, or model checkpoint is committed to this
-repository. Data must be obtained under its own license.
+No dataset, derived manifest, model checkpoint, or pilot code is committed to
+this repository. Data must be obtained under its own license.
 
 ## Name-rule correction
 

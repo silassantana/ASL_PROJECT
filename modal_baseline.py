@@ -40,7 +40,7 @@ image = (
     )
     .add_local_file("train_temporal_encoder.py", remote_path="/root/train_temporal_encoder.py")
     .add_local_file(
-        "train_seq2seq_diagnostic.py", remote_path="/root/train_seq2seq_diagnostic.py"
+        "train_seq2seq.py", remote_path="/root/train_seq2seq.py"
     )
     .add_local_file("asl_metrics.py", remote_path="/root/asl_metrics.py")
     .add_local_file(
@@ -69,7 +69,7 @@ def run_training(
 ) -> None:
     cmd = [
         sys.executable,
-        "/root/train_seq2seq_diagnostic.py",
+        "/root/train_seq2seq.py",
         "--data", H5_PATH,
         "--save-dir", f"{VOLUME_PATH}/{run_name}",
         "--hidden-dim", "256",

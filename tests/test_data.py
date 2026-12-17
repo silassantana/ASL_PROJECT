@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader
 
 h5py = pytest.importorskip("h5py")
 
-from train_seq2seq_diagnostic import (  # noqa: E402
+from train_seq2seq import (  # noqa: E402
     EOS,
     PAD,
     SOS,

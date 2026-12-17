@@ -7,137 +7,169 @@ developed as of 2026-11.
 [![CI](https://img.shields.io/github/actions/workflow/status/silassantana/ASL_PROJECT/ci.yml?branch=main&label=CI)](https://github.com/silassantana/ASL_PROJECT/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-The goal is a free, open-source translator for continuous signing: a deaf
-person signs, and a hearing person who knows no sign language reads English.
-Signs are motion, so the pipeline uses landmark trajectories, not image
-embeddings.
+The objective is a free, open-source translator: a deaf person signs, and a
+hearing person who knows no sign language reads English. Signs are motion, so
+the pipeline uses landmark trajectories rather than image embeddings. Real-time
+or mobile operation would be nice later; the first goal is a reproducible
+landmark → English model.
 
-There is no trained landmark → text model, no reproducible benchmark, and no
-working webcam translator yet. What exists is a real data pipeline, a
-masked-pose pretraining encoder, a diagnostic seq2seq trainer, and an honest
-record of what failed. The code is still a flat collection of research scripts
-(31 root-level Python files, ~14.2k LOC) from a solo project; the revival adds
-packaging, tests, and docs around the parts that work.
+**There is no retained trained translator, no reproducible benchmark, and no
+working webcam translator yet.** What exists is a real data pipeline, a
+seq2seq baseline with evaluation and checkpointing, an experimental inference
+path, and an honest record of what failed. See [RESULTS.md](RESULTS.md).
 
-### Separate MoGloss/How2Sign research pilot
-
-A separate research track adapts the upstream MoGloss motion encoder and
-T5-base to How2Sign setting A. It does not share the MediaPipe landmark
-pipeline above and has not produced a consumer-ready translator. The first
-name-selection pilot reported inflated "extra name" counts because the
-name-extraction rule counted contractions such as `I'm` as proper names. The
-metric and manifest builder were corrected, and corrected seed-0 retraining is
-paused at its step-205 checkpoint; no final corrected result exists yet. See
-[docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) for the setup,
-corrected seed-0 rescoring, and current status.
-
-## Status and what works today
+## Current status
 
 | Component | State | Notes |
 |---|---|---|
-| YouTube-ASL → pose `.npz` (`scrape_youtube_asl.py`) | Working | Downloads videos with `yt-dlp`, extracts MediaPipe trajectories + captions. Long-running, network-dependent, YouTube rate limits apply |
-| H5 dataset builders (`build_youtube_asl_h5.py`, `build_segment_h5.py`) | Working | Video-level and segment-level H5; segment splits are made at the video level to avoid signer leakage |
-| Masked-pose pretraining (`train_temporal_encoder.py`) | Working | Self-supervised masked-pose modeling; saves `best_encoder_weights.pt`, but nothing loads it yet (roadmap) |
-| Seq2seq landmark → text trainer (`train_seq2seq_diagnostic.py`) | Working (diagnostic only) | Short run whose main output is a cross-attention entropy ratio. Not a usable translator |
-| CPU smoke test (`scripts/smoke_train.py`) | Working (new) | Deterministic toy training run on synthetic poses; no data or GPU needed |
-| Landmark → text inference (`scripts/infer_landmarks.py`) | Experimental (new) | CLI exists; no real checkpoint exists yet |
-| Webcam demo (`scripts/webcam_demo.py`) | Experimental (new) | CPU webcam loop, experimental; no trained model behind it |
-| MoGloss/How2Sign name-selection pilot (separate) | In progress | Corrected metric and manifests; seed-0 retrain paused at step 205; no final corrected result yet. See [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
-| Pretrained encoder wired into fine-tuning | Roadmap | The encoder is saved but not loaded by any training script |
-| Reproducible benchmark | None yet | See [RESULTS.md](RESULTS.md) |
-| Libras support | Roadmap | See [ROADMAP.md](ROADMAP.md) |
+| How2Sign pose extraction (`extract_how2sign_poses.py`) | Working | Exact time-grid sampling from the official How2Sign video layout; atomic per-video caches |
+| How2Sign official-split H5 (`build_how2sign_h5.py`) | Working | Preserves the official train/val/test split; train-only normalization statistics |
+| YouTube-ASL extraction (`scrape_youtube_asl.py`) | Working | Timestamp-sampled pose + caption caches; old stride-based caches must be re-extracted |
+| YouTube-ASL H5 builders (`build_youtube_asl_h5.py`, `build_segment_h5.py`) | Working | Video-level train/val split only — signer identity is not stored, so this is not signer-held-out |
+| Masked-pose pretraining (`train_temporal_encoder.py`) | Working | Self-supervised encoder pretraining; its weights are not yet loaded by the seq2seq baseline |
+| Seq2seq baseline (`train_seq2seq.py`) | Working baseline | Landmark → English; validation BLEU-4/WER, `metrics.json`, resumable checkpoints. No retained trained model |
+| Evaluation (`scripts/evaluate_seq2seq.py`) | Working | SacreBLEU BLEU-4/BLEU-1 and jiwer WER; checkpoint normalization; visual ablations |
+| Smoke test (`scripts/smoke_train.py`) | Working | CPU-only synthetic run; proves the train/decode path, not translation quality |
+| Inference / webcam (`scripts/infer_landmarks.py`, `scripts/webcam_demo.py`) | Experimental | No real checkpoint behind them |
+| MoGloss/How2Sign name-selection pilot | Separate research note | Corrected seed-0 retrain is paused at step 205; see [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
+| Reproducible benchmark | None yet | See [RESULTS.md](RESULTS.md) and [ROADMAP.md](ROADMAP.md) |
+
+The December 2026 cleanup removed the failed CLIP/I3D/gloss pipelines and the
+derived gloss dictionary from the tree. Their post-mortem remains in
+[docs/FAILED_APPROACHES.md](docs/FAILED_APPROACHES.md).
 
 ## Data representation
 
 MediaPipe Holistic gives 142 landmarks: 33 pose, 21 left hand, 21 right hand,
-and 67 face points. At 3 coordinates each that is **426 real values per frame**.
-The scraper zero-pads each frame to 543 values, then stacks three streams —
-position, velocity, acceleration — into a `[T, 1629]` float32 tensor.
+and 67 face points. At three coordinates each that is **426 real values per
+frame**. Extraction zero-pads each frame to 543 values, then stacks position,
+velocity and acceleration into a `[T, 1629]` float32 tensor.
+
+Both data paths now sample on a time grid. For a source at 24 fps and a target
+of 15 fps, target frame `k` is the source frame nearest `k / 15` seconds — not
+every second source frame. Timing metadata is stored in each `.npz`; the
+YouTube builders reject old caches that lack it.
 
 Because the padding is 117 values per stream, **351 of the 1,629 input
-dimensions are always zero**, and more are zero when hands or face are not
-detected. Older docs called this "543 landmarks"; trimming it to the 426 real
+dimensions are always zero**. Trimming the representation to the 426 real
 coordinates is [roadmap milestone 3](ROADMAP.md).
 
 ## Architecture
 
 ```text
-YouTube-ASL video
-  └─ MediaPipe Holistic (scrape_youtube_asl.py)
-       └─ 142 landmarks × 3 coords = 426 real values per frame
-            └─ padded to 543 values, stacked as position + velocity + acceleration
-                 └─ [T, 1629] pose trajectory
-                      │
-                      ├─ masked-pose pretraining (train_temporal_encoder.py)
-                      │    1D temporal conv → positional encoding → Transformer encoder
-                      │    → reconstruct masked frames (self-supervised)
-                      │
-                      └─ supervised seq2seq (train_seq2seq_diagnostic.py)
-                           1D temporal conv → positional encoding → Transformer encoder
-                           → Transformer decoder → English text
+How2Sign raw video ──┐
+YouTube-ASL video ───┤
+                     └─ MediaPipe Holistic (time-grid sampling)
+                          └─ 142 landmarks × 3 coords = 426 values/frame
+                               └─ padded to 543, then pos + vel + acc → [T, 1629]
+                                    ├─ masked-pose pretraining (train_temporal_encoder.py)
+                                    └─ seq2seq baseline (train_seq2seq.py)
+                                        temporal conv encoder → Transformer encoder
+                                        → Transformer decoder → English text
 ```
 
-The encoder in the fine-tuning path is currently trained from scratch; loading
-the pretrained weights is [roadmap milestone 1](ROADMAP.md). A CTC auxiliary
-head exists only in the legacy gloss pipeline (`sign_transformer.py`), not in
-the landmark → text path.
+The seq2seq encoder is currently trained from scratch; loading the pretrained
+encoder is [roadmap milestone 1](ROADMAP.md). The legacy CTC/gloss code was
+removed in the December 2026 cleanup.
 
 ## Quickstart
 
-Runs on CPU; CI covers Python 3.10–3.12. No dataset, checkpoint, or GPU is needed for tests or the smoke run.
+CPU-only tests need no dataset, checkpoint or GPU. CI covers Python 3.10–3.12.
 
 ```bash
 git clone https://github.com/silassantana/ASL_PROJECT.git
 cd ASL_PROJECT
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+# Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
 make smoke
 ```
 
-`make smoke` is a deterministic toy training run on synthetic poses. It writes
-`runs/smoke/metrics.json` and `runs/smoke/model.pt` in under a minute and
-checks that the model path executes; its numbers are a plumbing check, not a
-translation result (see [RESULTS.md](RESULTS.md)).
+`make smoke` writes `runs/smoke/metrics.json` and `runs/smoke/model.pt` in under
+a minute. It checks plumbing on synthetic poses; its numbers are not a
+translation result.
 
-Run the experimental landmark → text CLI against the smoke checkpoint:
+### Current data path: How2Sign
+
+The primary reproducible path uses the official How2Sign split. The data
+directory must contain the official `how2sign_realigned_{train,val,test}.csv`
+files and `raw_videos/<VIDEO_NAME>.mp4`. How2Sign is CC BY-NC 4.0 research-only;
+obtain it from the official site — no data is included here.
 
 ```bash
-python scripts/infer_landmarks.py --checkpoint runs/smoke/model.pt --npz path/to/poses.npz
+pip install -e ".[mediapipe,train]"
+
+python extract_how2sign_poses.py \
+  --data-dir /path/to/how2sign --cache-dir /path/to/pose_cache \
+  --splits train,val,test
+
+python build_how2sign_h5.py \
+  --data-dir /path/to/how2sign --cache-dir /path/to/pose_cache \
+  --output how2sign_segments.h5
+
+python train_seq2seq.py \
+  --data how2sign_segments.h5 --save-dir runs/seq2seq_baseline \
+  --epochs 10
+
+python scripts/evaluate_seq2seq.py \
+  --data how2sign_segments.h5 --checkpoint runs/seq2seq_baseline/best_checkpoint.pt \
+  --split test --metrics-out runs/seq2seq_baseline/test_metrics.json
 ```
 
-The smoke checkpoint is trained on synthetic toy data, so its output is
-meaningless; no real checkpoint exists yet.
+The evaluator checks that the H5 normalization matches the statistics stored
+in the checkpoint, applies the checkpoint's `max_src` by default, and writes
+the applied normalization source and a SHA-256 digest into the metrics JSON.
 
-The experimental webcam demo needs the MediaPipe extra:
+### YouTube-ASL alternative
 
 ```bash
+python scrape_youtube_asl.py --ids youtube_asl_video_ids.txt \
+  --output-dir ~/youtube_asl_poses --resume
+
+python build_youtube_asl_h5.py --npz-dir ~/youtube_asl_poses \
+  --output youtube_asl_poses.h5
+
+python build_segment_h5.py --npz-dir ~/youtube_asl_poses \
+  --output youtube_asl_segments.h5
+```
+
+The segment builder only makes a video-level train/val split. It cannot make
+claims about signer generalization because signer identity is not stored.
+Caches written before the time-grid fix lack timing metadata and are rejected;
+re-extract them before building new H5 files.
+
+### Smoke inference
+
+```bash
+python scripts/infer_landmarks.py \
+  --checkpoint runs/smoke/model.pt --npz path/to/poses.npz
+
 pip install -e ".[mediapipe]"
 python scripts/webcam_demo.py --checkpoint runs/smoke/model.pt --camera 0
 ```
 
-Real-data commands are in [RESULTS.md](RESULTS.md); dataset terms and
-acquisition in [THIRD_PARTY.md](THIRD_PARTY.md). No data is included.
+Both are experimental; with the synthetic smoke checkpoint the decoded text is
+meaningless. No trained translator is included.
 
 ## Project structure
 
 | Path | What it is |
 |---|---|
+| `extract_how2sign_poses.py`, `how2sign_data.py` | How2Sign video → per-video time-grid landmark cache |
+| `build_how2sign_h5.py` | Official-split segment H5 with train-only stats |
 | `scrape_youtube_asl.py` | YouTube-ASL video → per-video `.npz` pose trajectory + caption + segments |
-| `build_youtube_asl_h5.py` | Video-level H5 (`poses`, `captions`, `segments`, `index`) for pretraining |
-| `build_segment_h5.py` | Segment-level H5 with train/val split and normalization stats for seq2seq |
-| `train_temporal_encoder.py` | Masked-pose self-supervised pretraining (`TemporalPoseEncoder`) |
-| `train_seq2seq_diagnostic.py` | Small seq2seq landmark → text diagnostic trainer + attention-entropy metric |
-| `sign_transformer.py`, `train_transformer_encdec.py` | Legacy How2Sign/ASL Citizen gloss pipeline — failed; kept for reference |
-| `diagnose_recognizer.py`, `clip_retrieval_probe.py`, `mediapipe_collapse_probe.py` | Diagnostics used to show why the old pipelines failed |
-| `scripts/` | CPU smoke test, inference CLI, experimental webcam demo |
+| `build_youtube_asl_h5.py`, `build_segment_h5.py` | YouTube-ASL video-level and segment H5 builders |
+| `train_temporal_encoder.py` | Temporal convolution encoder + masked-pose pretraining (`TemporalPoseEncoder`, `BucketBatchSampler`) |
+| `train_seq2seq.py`, `asl_metrics.py` | Landmark → English baseline, evaluation metrics and checkpoint contract |
+| `scripts/` | CPU smoke test, inference CLI, evaluator, experimental webcam demo |
+| `modal_baseline.py` | Optional Modal launcher for the baseline (requires explicit compute budget) |
 | `tests/`, `.github/workflows/ci.yml` | CPU tests and CI |
-| `docs/` | Detailed docs, including [FAILED_APPROACHES.md](docs/FAILED_APPROACHES.md) and [MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
+| `docs/FAILED_APPROACHES.md` | What failed before the revival and why |
+| `docs/MOGLOSS_NAME_PILOT.md` | Separate MoGloss/How2Sign name-selection research note |
 
-The other ~21 root-level scripts are abandoned How2Sign/ASL Citizen
-experiments. They are kept for provenance but are not part of the current
-pipeline.
+The removed legacy scripts are in git history, not in the active tree.
 
 ## What we learned from the failed approaches
 
@@ -150,36 +182,35 @@ produced fluent-looking output that ignored the input. The evidence:
   ignored);
 - mean-pooled CLIP features retrieved the paired sentence at chance level.
 
-All reported numbers from those runs are **historical and not reproducible**
-from this repository: the data and checkpoints were not retained, and no
-held-out test split was ever evaluated. The detailed post-mortem and the
-diagnostics methodology are in
+All reported numbers from those runs are **historical and not reproducible**:
+the data and checkpoints were not retained, and no held-out test split was
+ever evaluated. The detailed post-mortem is in
 [docs/FAILED_APPROACHES.md](docs/FAILED_APPROACHES.md).
 
 ## Datasets and attribution
 
-The code is MIT-licensed; the datasets are not covered by that license and are
-not redistributed here.
+The code is MIT-licensed; datasets are not covered by that license and are not
+redistributed here.
 
-- **YouTube-ASL** — Google Research, CC BY 4.0. ~11k videos / 984 hours.
-  The repo ships the official video-ID list; videos are downloaded with
-  `yt-dlp` and stay subject to YouTube's terms.
-- **How2Sign** — CC BY-NC 4.0, research use only; used pre-revival and in the
-  current MoGloss name-selection research pilot.
+- **How2Sign** — CC BY-NC 4.0, research use only; used by the current official-split
+  baseline and the separate MoGloss pilot.
+- **YouTube-ASL** — Google Research, CC BY 4.0. The repo ships the official
+  video-ID list; videos are downloaded with `yt-dlp` and stay subject to
+  YouTube's terms.
 - **ASL Citizen** — community-sourced isolated-sign dataset, research terms;
-  used pre-revival.
+  used only in pre-revival experiments. No ASL Citizen files or derived tables
+  remain in this repository.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for attribution, dataset terms, and
-instructions for obtaining each dataset. Large third-party metadata CSVs were
-removed from git in the revival; no videos, pose files, H5 files, or
-checkpoints are included.
+acquisition instructions. No videos, pose files, H5 files, or checkpoints are
+included.
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md) is the source of truth for what is next. The near-term
-order is: wire the pretrained encoder into fine-tuning, produce a real
-landmark → text checkpoint, trim the 1,629-dim input to the 426 real
-coordinates, then publish a small reproducible benchmark.
+[ROADMAP.md](ROADMAP.md) is the source of truth. The near-term order is: wire
+the pretrained encoder into fine-tuning, produce a real landmark → text
+checkpoint, trim the 1,629-dim input to the 426 real coordinates, then publish
+a small reproducible benchmark.
 
 ## Contributing
 
@@ -189,5 +220,5 @@ contributors and sign-language researchers. See
 
 ## License
 
-MIT, Copyright © 2026 Silas Santana. See [LICENSE](LICENSE); the license covers
-the code, not the datasets — see [THIRD_PARTY.md](THIRD_PARTY.md).
+MIT, Copyright © 2026 Silas Santana. See [LICENSE](LICENSE) and
+[THIRD_PARTY.md](THIRD_PARTY.md).

@@ -47,6 +47,8 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
+from how2sign_data import expected_target_frames, source_frame_for_target
+
 
 # ---------------------------------------------------------------------------
 # MediaPipe landmark extraction (exact mirror of your existing pipeline)
@@ -134,24 +136,40 @@ def extract_poses(video_path, holistic, target_fps=15, max_frames=8192):
     if not cap.isOpened():
         return None, {}
 
-    src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    if not np.isfinite(src_fps) or src_fps <= 0:
+        src_fps = 25.0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    stride = max(1, round(src_fps / target_fps))
 
     landmarks = []
-    frame_idx = 0
+    source_frames = 0
+    next_target = 0
+    truncated = False
 
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        if frame_idx % stride == 0:
-            landmarks.append(extract_frame_landmarks(frame, holistic))
-            if len(landmarks) >= max_frames:
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
                 break
-        frame_idx += 1
-
-    cap.release()
+            while True:
+                target_source = source_frame_for_target(next_target, src_fps, target_fps)
+                if target_source < source_frames:
+                    raise RuntimeError(
+                        f"target sampling fell behind: target {next_target} maps to "
+                        f"source frame {target_source} < {source_frames}"
+                    )
+                if target_source != source_frames:
+                    break
+                landmarks.append(extract_frame_landmarks(frame, holistic))
+                next_target += 1
+                if len(landmarks) >= max_frames:
+                    truncated = True
+                    break
+            source_frames += 1
+            if truncated:
+                break
+    finally:
+        cap.release()
 
     if len(landmarks) < 4:
         return None, {}
@@ -162,12 +180,42 @@ def extract_poses(video_path, holistic, target_fps=15, max_frames=8192):
     meta = {
         "src_fps": src_fps,
         "target_fps": target_fps,
-        "stride": stride,
         "total_src_frames": total_frames,
+        "source_frames": source_frames,
         "extracted_frames": len(landmarks),
+        "truncated": truncated,
         "duration_s": len(landmarks) / target_fps,
     }
     return seq, meta
+
+
+def _pose_cache_ok(path: Path, target_fps: float) -> bool:
+    """Return whether a pose cache was written on the current time grid."""
+    if not path.is_file():
+        return False
+    try:
+        with np.load(path, allow_pickle=False) as d:
+            required = {"poses", "target_fps", "source_fps", "source_frames"}
+            if not required.issubset(d.files):
+                return False
+            poses = d["poses"]
+            if poses.ndim != 2 or poses.shape[1] != 1629 or poses.shape[0] < 4:
+                return False
+            if int(d["extracted_frames"]) != int(poses.shape[0]):
+                return False
+            if abs(float(d["target_fps"]) - float(target_fps)) > 1e-6:
+                return False
+            if not np.isfinite(poses).all():
+                return False
+            if not bool(d["truncated"]):
+                expected = expected_target_frames(
+                    int(d["source_frames"]), float(d["source_fps"]), float(d["target_fps"])
+                )
+                if expected != int(poses.shape[0]):
+                    return False
+            return True
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -332,11 +380,10 @@ def main():
 
     try:
         for video_id in tqdm(ids, desc="YouTube-ASL", unit="video"):
-            if video_id in done:
-                continue
-
             npz_path = output_dir / f"{video_id}.npz"
-            if args.resume and npz_path.exists():
+            if video_id in done and _pose_cache_ok(npz_path, args.target_fps):
+                continue
+            if args.resume and _pose_cache_ok(npz_path, args.target_fps):
                 done.add(video_id)
                 continue
 
@@ -379,6 +426,11 @@ def main():
                     poses=poses,
                     caption=np.array(caption_text),
                     segments=np.array(json.dumps(segments)),
+                    source_fps=np.float32(pose_meta["src_fps"]),
+                    target_fps=np.float32(pose_meta["target_fps"]),
+                    source_frames=np.int64(pose_meta["source_frames"]),
+                    extracted_frames=np.int64(pose_meta["extracted_frames"]),
+                    truncated=np.bool_(pose_meta["truncated"]),
                 )
 
                 meta = {

@@ -16,8 +16,8 @@ Usage (local / debug):
     --epochs 50 \
     --hidden-dim 256
 
-On Modal:
-  modal run modal_train.py::train_temporal
+Run this on GPU hardware of your choice; it is independent of the seq2seq
+baseline trainer.
 """
 
 import argparse
@@ -536,7 +536,7 @@ def main():
     latest_ckpt = save_dir / "latest_checkpoint.pt"
 
     if args.resume and latest_ckpt.exists():
-        ckpt = torch.load(latest_ckpt, map_location=device, weights_only=False)
+        ckpt = torch.load(latest_ckpt, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         scheduler.load_state_dict(ckpt["scheduler_state_dict"])

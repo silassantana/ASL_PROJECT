@@ -14,6 +14,7 @@ from extract_how2sign_poses import _cache_ok  # noqa: E402
 from how2sign_data import (  # noqa: E402
     add_motion_features,
     clean_text,
+    clip_frame_range,
     expected_target_frames,
     group_by_video,
     read_realigned_csv,
@@ -46,7 +47,9 @@ def _rows_for(video_id, video_name, segments):
     return rows
 
 
-def _write_cache(path, n_frames, target_fps=15.0, source_fps=24.0, source_frames=None):
+def _write_cache(
+    path, n_frames, target_fps=15.0, source_fps=24.0, source_frames=None, model_complexity=1,
+):
     rng = np.random.RandomState(0)
     landmarks = rng.randn(n_frames, 543).astype(np.float32)
     if source_frames is None:
@@ -57,6 +60,7 @@ def _write_cache(path, n_frames, target_fps=15.0, source_fps=24.0, source_frames
         source_fps=np.float32(source_fps),
         target_fps=np.float32(target_fps),
         source_frames=np.int64(source_frames),
+        model_complexity=np.int64(model_complexity),
     )
 
 
@@ -88,6 +92,9 @@ class TestSharedHelpers:
         assert np.array_equal(slice_clip(poses, 0.1, 0.5, 15.0), poses[2:8])
         assert np.array_equal(slice_clip(poses, -1.0, 100.0, 15.0), poses)
         assert len(slice_clip(poses, 2.0, 2.0, 15.0)) == 0
+        # Non-tie boundaries must not drop the frame at 0.333 s or include t=0.
+        assert np.array_equal(slice_clip(poses, 0.04, 0.36, 15.0), poses[1:6])
+        assert clip_frame_range(0.04, 0.36, 15.0) == (1, 6)
 
     def test_add_motion_features_shapes_and_values(self):
         landmarks = np.array([[0.0, 0.0], [1.0, 0.0], [2.0, 1.0]], dtype=np.float32)
@@ -122,6 +129,7 @@ class TestSharedHelpers:
         good = tmp_path / "good.npz"
         _write_cache(good, n_frames=30)
         assert _cache_ok(good, 15.0) is True
+        assert _cache_ok(good, 15.0, model_complexity=2) is False
 
         # wrong target fps
         wrong_fps = tmp_path / "wrong_fps.npz"

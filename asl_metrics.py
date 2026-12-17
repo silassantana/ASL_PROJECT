@@ -1,7 +1,7 @@
 """Scoring helpers for the landmark -> English seq2seq baseline.
 
 The model is word-level and trains on lower-cased text with punctuation removed
-(see ``train_seq2seq_diagnostic.tokenize``).  To keep evaluation honest, both
+(see ``train_seq2seq.tokenize``).  To keep evaluation honest, both
 predictions and references are normalised the same way before scoring.
 
 Reported metrics:

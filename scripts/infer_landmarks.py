@@ -3,7 +3,7 @@
 
 Loads a checkpoint that follows the contract used by ``scripts/smoke_train.py``
 (and can be produced by any training script that adopts the same schema),
-rebuilds the real ``ASLSeq2Seq`` model from ``train_seq2seq_diagnostic.py``,
+rebuilds the real ``ASLSeq2Seq`` model from ``train_seq2seq.py``,
 and greedily decodes one sentence from a MediaPipe pose trajectory.  The model
 class is imported, never forked, so inference runs exactly the architecture the
 checkpoint was trained with.
@@ -75,7 +75,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 # The real model class (never forked) and its token ids.
-from train_seq2seq_diagnostic import (  # noqa: E402
+from train_seq2seq import (  # noqa: E402
     EOS,
     PAD,
     SOS,
@@ -197,7 +197,7 @@ def load_checkpoint(checkpoint_path: str | Path) -> dict:
             "    python scripts/smoke_train.py --out runs/smoke"
         )
     try:
-        checkpoint = torch.load(path, map_location="cpu")
+        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     except Exception as exc:  # corrupt pickle, torch version, wrong file type...
         raise InferenceError(f"could not load checkpoint {path}: {exc}") from exc
 
@@ -347,6 +347,7 @@ def decode_poses(
     device: torch.device | str = "cpu",
     max_len: int = DEFAULT_MAX_LEN,
     normalization: dict | None = None,
+    max_src: int | None = None,
 ) -> str:
     """Greedily decode one sentence from a ``[T, 1629]`` pose trajectory."""
     if not 1 <= max_len <= MAX_DECODE_LEN:
@@ -354,6 +355,11 @@ def decode_poses(
     poses = np.asarray(poses, dtype=np.float32)
     if poses.ndim != 2 or poses.shape[1] != POSE_DIM:
         raise InferenceError(f"decode_poses expects [T, {POSE_DIM}] poses, got shape {poses.shape}")
+    if max_src is not None:
+        max_src = int(max_src)
+        if max_src < 1:
+            raise InferenceError(f"checkpoint max_src must be positive, got {max_src}")
+        poses = poses[:max_src]
     poses = normalize_poses(poses, normalization)
     device = torch.device(device)
     src = torch.from_numpy(np.ascontiguousarray(poses)).unsqueeze(0).to(device)
@@ -425,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             device=device,
             max_len=max_len,
             normalization=checkpoint.get("normalization"),
+            max_src=checkpoint["config"].get("max_src"),
         )
     except InferenceError as exc:
         print(f"error: {exc}", file=sys.stderr)

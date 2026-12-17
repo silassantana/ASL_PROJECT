@@ -30,10 +30,15 @@ from tqdm import tqdm
 
 
 def load_npz(path: Path):
-    d = np.load(path, allow_pickle=True)
-    poses = d["poses"]                          # [T, 1629] float32
-    caption = str(d["caption"])
-    segments = str(d["segments"])
+    with np.load(path, allow_pickle=False) as d:
+        if "target_fps" not in d.files:
+            raise ValueError(
+                f"{path} lacks timing metadata from the current extractor; "
+                "re-run scrape_youtube_asl.py before building the H5"
+            )
+        poses = d["poses"]                      # [T, 1629] float32
+        caption = str(d["caption"])
+        segments = str(d["segments"])
     return poses, caption, segments
 
 

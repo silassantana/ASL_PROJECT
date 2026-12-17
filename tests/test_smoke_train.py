@@ -107,7 +107,7 @@ class TestSmokeRun:
 
     def test_checkpoint_rebuilds_real_model_and_decodes(self, smoke_run):
         """Mirror what scripts/infer_landmarks.py does with the checkpoint."""
-        from train_seq2seq_diagnostic import ASLSeq2Seq
+        from train_seq2seq import ASLSeq2Seq
 
         ckpt = torch.load(smoke_run.checkpoint_path, map_location="cpu")
         config = ckpt["config"]

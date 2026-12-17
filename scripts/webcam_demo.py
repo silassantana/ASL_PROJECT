@@ -24,7 +24,7 @@ Pipeline (live path)
 
 Per-frame landmark extraction and the model forward pass share the exact code
 path used by ``scripts/infer_landmarks.py`` (the real ``ASLSeq2Seq`` class from
-``train_seq2seq_diagnostic.py``), so the demo cannot silently diverge from the
+``train_seq2seq.py``), so the demo cannot silently diverge from the
 CLI.  The decoder/model-inference part is factored into :func:`run_inference`,
 which needs no camera, no OpenCV and no MediaPipe.
 
@@ -50,8 +50,8 @@ Exit codes: ``0`` success (including a clean quit and ``--self-test``),
 ``1`` user error (missing/bad checkpoint, camera unavailable), ``2`` missing
 optional dependency (MediaPipe/OpenCV).
 
-No feature normalization is applied: the checkpoint contract carries no
-training mean/std, so this demo feeds raw poses like the smoke training run.
+Training mean/std normalization and max_src from the checkpoint are applied by
+the shared inference path.  The smoke checkpoint has no normalization payload.
 """
 
 from __future__ import annotations
@@ -104,6 +104,8 @@ def run_inference(
     motion_frames: np.ndarray,
     device: torch.device,
     max_len: int = DEFAULT_MAX_LEN,
+    normalization: dict | None = None,
+    max_src: int | None = None,
 ) -> str:
     """Greedily decode one sentence from a ``[T, 1629]`` motion-feature buffer.
 
@@ -115,7 +117,15 @@ def run_inference(
         raise InferenceError(
             f"webcam buffer must be [T, {POSE_DIM}] motion features, got shape {frames.shape}"
         )
-    return decode_poses(model, frames, vocab, device=device, max_len=max_len)
+    return decode_poses(
+        model,
+        frames,
+        vocab,
+        device=device,
+        max_len=max_len,
+        normalization=normalization,
+        max_src=max_src,
+    )
 
 
 def _wrap_text(text: str, width: int = 46) -> list[str]:
@@ -147,11 +157,21 @@ def _missing_dependency(name: str, package_hint: str, exc: Exception | None = No
 # ---------------------------------------------------------------------------
 
 
-def _run_self_test(model, vocab: dict[str, int], device: torch.device, max_len: int) -> int:
+def _run_self_test(
+    model,
+    vocab: dict[str, int],
+    device: torch.device,
+    max_len: int,
+    normalization: dict | None = None,
+    max_src: int | None = None,
+) -> int:
     rng = np.random.default_rng(0)
     synthetic = rng.standard_normal((BUFFER_FRAMES, POSE_DIM)).astype(np.float32)
     t0 = time.perf_counter()
-    prediction = run_inference(model, vocab, synthetic, device, max_len=max_len)
+    prediction = run_inference(
+        model, vocab, synthetic, device, max_len=max_len,
+        normalization=normalization, max_src=max_src,
+    )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     print(
@@ -180,7 +200,14 @@ def _resolve_camera_args(args: argparse.Namespace) -> None:
         raise InferenceError("--max-len must be between 1 and 510")
 
 
-def _run_live(args: argparse.Namespace, device: torch.device, model, vocab: dict[str, int]) -> int:
+def _run_live(
+    args: argparse.Namespace,
+    device: torch.device,
+    model,
+    vocab: dict[str, int],
+    normalization: dict | None = None,
+    max_src: int | None = None,
+) -> int:
     # Optional dependencies, lazy so --self-test works without them.
     try:
         import cv2
@@ -251,7 +278,10 @@ def _run_live(args: argparse.Namespace, device: torch.device, model, vocab: dict
                 motion = add_motion_features(np.stack(tuple(landmark_buffer), axis=0))
                 t0 = time.perf_counter()
                 try:
-                    prediction = run_inference(model, vocab, motion, device, max_len=args.max_len)
+                    prediction = run_inference(
+                        model, vocab, motion, device, max_len=args.max_len,
+                        normalization=normalization, max_src=max_src,
+                    )
                 except InferenceError as exc:
                     print(f"warning: inference skipped: {exc}", file=sys.stderr)
                 latency_ms = (time.perf_counter() - t0) * 1000.0
@@ -345,9 +375,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.self_test:
-        return _run_self_test(model, checkpoint["vocab"], device, args.max_len)
+        return _run_self_test(
+            model, checkpoint["vocab"], device, args.max_len,
+            normalization=checkpoint.get("normalization"),
+            max_src=checkpoint["config"].get("max_src"),
+        )
 
-    return _run_live(args, device, model, checkpoint["vocab"])
+    return _run_live(
+        args, device, model, checkpoint["vocab"],
+        normalization=checkpoint.get("normalization"),
+        max_src=checkpoint["config"].get("max_src"),
+    )
 
 
 if __name__ == "__main__":

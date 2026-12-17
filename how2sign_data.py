@@ -131,9 +131,30 @@ def slice_clip(
     target_fps: float = DEFAULT_TARGET_FPS,
 ) -> np.ndarray:
     """Slice ``[T, ...]`` poses to the half-open interval ``[start, end)`` seconds."""
-    f0 = max(0, time_to_frame(start_s, target_fps))
-    f1 = min(len(poses), time_to_frame(end_s, target_fps))
+    f0, f1 = clip_frame_range(start_s, end_s, target_fps)
+    f0 = min(max(f0, 0), len(poses))
+    f1 = min(max(f1, f0), len(poses))
     return poses[f0:f1]
+
+
+def clip_frame_range(
+    start_s: float,
+    end_s: float,
+    target_fps: float = DEFAULT_TARGET_FPS,
+) -> tuple[int, int]:
+    """Return target-frame bounds for the half-open interval ``[start, end)``.
+
+    Target frame ``k`` represents time ``k / target_fps``.  It belongs to the
+    clip when ``start_s <= k / target_fps < end_s``, hence the ceiling bounds.
+    The small epsilon keeps values such as ``0.3 * 15`` from being rounded up
+    because of binary floating-point representation.
+    """
+    if target_fps <= 0:
+        raise ValueError("target_fps must be positive")
+    eps = 1e-6
+    f0 = max(0, math.ceil(float(start_s) * target_fps - eps))
+    f1 = max(0, math.ceil(float(end_s) * target_fps - eps))
+    return f0, max(f0, f1)
 
 
 def add_motion_features(landmarks: np.ndarray) -> np.ndarray:

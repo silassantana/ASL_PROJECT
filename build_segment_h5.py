@@ -5,7 +5,9 @@ Build a segment-level HDF5 from YouTube-ASL .npz pose files.
 Each segment in the YouTube auto-caption becomes one training sample:
   pose clip [T_clip, 1629]  →  English sentence (str)
 
-Splits are done at the VIDEO level so no signer leaks between train/val.
+Splits are done at the VIDEO level. Signer identity is not stored, so this
+prevents the same video appearing in train and val but does NOT guarantee
+signer-held-out evaluation.
 
 H5 layout:
   /train/clips/{i}   [T_clip, 1629] float32, gzip-4
@@ -32,6 +34,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 from tqdm import tqdm
+
+from how2sign_data import slice_clip
 
 TARGET_FPS = 15
 
@@ -61,14 +65,6 @@ def is_usable_segment(seg: dict, min_dur: float, max_dur: float,
     return True
 
 
-def slice_clip(poses: np.ndarray, start_s: float, end_s: float) -> np.ndarray:
-    f0 = int(start_s * TARGET_FPS)
-    f1 = int(end_s   * TARGET_FPS)
-    f0 = max(0, f0)
-    f1 = min(len(poses), f1)
-    return poses[f0:f1]
-
-
 def compute_stats(clips: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.RandomState(42)
     sample = rng.choice(len(clips), size=min(len(clips), 5000), replace=False)
@@ -96,10 +92,20 @@ def build(npz_dir: Path, output: Path,
     skipped_seg = 0
 
     for npz_path in tqdm(npz_files, desc="Reading .npz files", unit="video"):
-        d = np.load(npz_path, allow_pickle=True)
-        poses   = d["poses"]                          # [T, 1629]
-        caption = str(d["caption"]).strip()
-        segs    = json.loads(str(d["segments"]))
+        with np.load(npz_path, allow_pickle=False) as d:
+            if "target_fps" not in d.files:
+                raise ValueError(
+                    f"{npz_path} lacks timing metadata from the current extractor; "
+                    "re-run scrape_youtube_asl.py before building the H5"
+                )
+            target_fps = float(d["target_fps"])
+            if abs(target_fps - TARGET_FPS) > 1e-6:
+                raise ValueError(
+                    f"{npz_path}: target_fps={target_fps:g}, builder expects {TARGET_FPS}"
+                )
+            poses = np.asarray(d["poses"], dtype=np.float32)   # [T, 1629]
+            caption = str(d["caption"]).strip()
+            segs = json.loads(str(d["segments"]))
 
         if len(caption) < min_chars or poses.shape[0] < 30:
             skipped_no_cap += 1
@@ -110,7 +116,7 @@ def build(npz_dir: Path, output: Path,
             if not is_usable_segment(seg, min_dur, max_dur, min_chars):
                 skipped_seg += 1
                 continue
-            clip = slice_clip(poses, seg["start"], seg["end"])
+            clip = slice_clip(poses, seg["start"], seg["end"], target_fps)
             min_frames = int(min_dur * TARGET_FPS)
             if len(clip) < min_frames:
                 skipped_seg += 1

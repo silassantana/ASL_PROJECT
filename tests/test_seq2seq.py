@@ -7,11 +7,12 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import h5py
 import pytest
 import torch
 from torch import nn
 
-from train_seq2seq_diagnostic import (
+from train_seq2seq import (
     apply_visual_ablation,
     main as train_main,
     measure_cross_attn_entropy,
@@ -158,11 +159,17 @@ class TestTrainerAndEvaluatorRoundtrip:
         assert val["num_examples"] == 3
         assert run_metrics["best"]["epoch"] == 1
 
-        checkpoint = torch.load(best_path, map_location="cpu", weights_only=False)
-        assert {"model_state", "vocab", "config", "source", "normalization"} <= set(checkpoint)
+        checkpoint = torch.load(best_path, map_location="cpu", weights_only=True)
+        assert {
+            "model_state", "vocab", "config", "source", "normalization",
+            "data", "rng_state", "scaler_state",
+        } <= set(checkpoint)
         assert checkpoint["config"]["max_tgt"] == 48
+        assert checkpoint["config"]["max_src"] == 600
         assert len(checkpoint["normalization"]["mean"]) == 1629
         assert checkpoint["source"] == "train_seq2seq_baseline"
+        assert checkpoint["data"]["train_segments"] == 6
+        assert checkpoint["rng_state"]["numpy"][0] == "MT19937"
 
         evaluate_module = _load_script("scripts/evaluate_seq2seq.py", "evaluate_seq2seq_test")
         eval_path = tmp_path / "val_metrics.json"
@@ -182,6 +189,9 @@ class TestTrainerAndEvaluatorRoundtrip:
         assert eval_metrics["split"] == "val"
         assert eval_metrics["num_examples"] == 3
         assert eval_metrics["metrics"]["num_examples"] == 3
+        assert eval_metrics["normalization_source"] == "checkpoint"
+        assert eval_metrics["max_src"] == 600
+        assert len(eval_metrics["normalization_sha256"]) == 64
         assert len(pred_path.read_text(encoding="utf-8").splitlines()) == 3
 
         # The inference CLI's checkpoint loader must accept the trainer artifact too.
@@ -190,3 +200,40 @@ class TestTrainerAndEvaluatorRoundtrip:
         assert loaded["normalization"] == checkpoint["normalization"]
         model = infer_module.build_model(loaded, torch.device("cpu"))
         assert model.hidden_dim == 16
+
+        # A changed H5 normalization must be rejected rather than silently
+        # rescaling the inputs.
+        with h5py.File(data["path"], "r+") as h5:
+            h5["stats/mean"][:] += 1.0
+        with pytest.raises(SystemExit, match="normalization differs"):
+            evaluate_module.main([
+                "--data", str(data["path"]),
+                "--checkpoint", str(best_path),
+                "--split", "val",
+                "--batch-size", "2",
+                "--n-examples", "0",
+                "--device", "cpu",
+            ])
+
+    def test_resume_continues_training_and_history(self, toy_segment_h5, tmp_path):
+        data = toy_segment_h5(n_train=4, n_val=2, seed=22)
+        run_dir = tmp_path / "resume_baseline"
+        common = [
+            "--data", str(data["path"]),
+            "--save-dir", str(run_dir),
+            "--batch-size", "2",
+            "--grad-accum", "1",
+            "--hidden-dim", "16",
+            "--enc-layers", "1",
+            "--dec-layers", "1",
+            "--num-heads", "4",
+            "--max-vocab", "20",
+            "--warmup-epochs", "0",
+            "--num-workers", "0",
+            "--seed", "0",
+        ]
+        assert train_main(common + ["--epochs", "1"]) == 0
+        assert train_main(common + ["--epochs", "2", "--resume"]) == 0
+        metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+        assert len(metrics["epochs"]) == 2
+        assert metrics["best"]["epoch"] in (1, 2)

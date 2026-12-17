@@ -201,6 +201,53 @@ class TestNormalization:
         assert text == "hello"
         assert np.allclose(model.seen[0], 1.0)
 
+    def test_decode_poses_truncates_to_checkpoint_max_src(self, infer):
+        class RecordingModel:
+            def __init__(self):
+                self.seen = None
+
+            def greedy_decode(self, src, src_key_padding_mask=None, max_len=32):
+                self.seen = src.detach().cpu().numpy()
+                return torch.tensor([[1, 4, 2]], dtype=torch.long)
+
+        model = RecordingModel()
+        vocab = {"<pad>": 0, "<sos>": 1, "<eos>": 2, "<unk>": 3, "hello": 4}
+        poses = np.zeros((20, POSE_DIM), dtype=np.float32)
+
+        text = infer.decode_poses(model, poses, vocab, max_len=4, max_src=5)
+
+        assert text == "hello"
+        assert model.seen.shape[1] == 5
+
+    def test_webcam_run_inference_threads_normalization(self):
+        spec = importlib.util.spec_from_file_location(
+            "webcam_demo_under_test", REPO_ROOT / "scripts" / "webcam_demo.py"
+        )
+        webcam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(webcam)
+
+        class RecordingModel:
+            def __init__(self):
+                self.seen = None
+
+            def greedy_decode(self, src, src_key_padding_mask=None, max_len=32):
+                self.seen = src.detach().cpu().numpy()
+                return torch.tensor([[1, 4, 2]], dtype=torch.long)
+
+        model = RecordingModel()
+        vocab = {"<pad>": 0, "<sos>": 1, "<eos>": 2, "<unk>": 3, "hello": 4}
+        frames = np.full((4, POSE_DIM), 3.0, dtype=np.float32)
+        normalization = {"mean": [1.0] * POSE_DIM, "std": [2.0] * POSE_DIM}
+
+        text = webcam.run_inference(
+            model, vocab, frames, "cpu", max_len=4,
+            normalization=normalization, max_src=3,
+        )
+
+        assert text == "hello"
+        assert model.seen.shape == (1, 3, POSE_DIM)
+        assert np.allclose(model.seen[0], 1.0)
+
 
 # ---------------------------------------------------------------------------
 # CLI

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "asl-project"
 version = "0.1.0"
-description = "Free, open-source real-time continuous American Sign Language to English translation from MediaPipe landmark trajectories."
+description = "Free, open-source continuous American Sign Language to English translation from MediaPipe landmark trajectories."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -72,15 +72,13 @@ Issues = "https://github.com/silassantana/ASL_PROJECT/issues"
 py-modules = [
     "asl_metrics",
     "how2sign_data",
-    "sign_transformer",
     "train_temporal_encoder",
-    "train_seq2seq_diagnostic",
+    "train_seq2seq",
     "build_youtube_asl_h5",
     "build_segment_h5",
     "build_how2sign_h5",
     "extract_how2sign_poses",
     "scrape_youtube_asl",
-    "diagnose_recognizer",
 ]
 
 [tool.pytest.ini_options]
@@ -118,7 +116,3 @@ ignore = [
     "UP028",  # yield in for loop
     "UP032",  # f-string vs .format()
 ]
-
-[tool.ruff.lint.per-file-ignores]
-# Dataset directory is being removed from git; its remaining helper is legacy.
-"data_csv/*" = ["E", "F", "I", "UP", "B"]

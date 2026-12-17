@@ -3,7 +3,7 @@
 
 This is a *pipeline* check, not a research run: it builds a fully synthetic,
 learnable toy corpus in memory, trains the real ``ASLSeq2Seq`` model from
-``train_seq2seq_diagnostic.py`` for a handful of Adam steps on CPU, and writes
+``train_seq2seq.py`` for a handful of Adam steps on CPU, and writes
 artifacts that other tooling (``scripts/infer_landmarks.py``, tests, docs) can
 consume.  No dataset, checkpoint, GPU, or network access is required.
 
@@ -68,7 +68,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 # Reuse the real model / collate / token pipeline -- never fork them.
-from train_seq2seq_diagnostic import (  # noqa: E402
+from train_seq2seq import (  # noqa: E402
     PAD,
     SPECIAL,
     ASLSeq2Seq,

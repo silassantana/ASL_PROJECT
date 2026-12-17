@@ -181,7 +181,7 @@ def toy_poses_h5(tmp_path):
 @pytest.fixture
 def tiny_seq2seq():
     """Real ``ASLSeq2Seq`` with tiny dims (vocab ~20) for fast CPU tests."""
-    mod = pytest.importorskip("train_seq2seq_diagnostic")
+    mod = pytest.importorskip("train_seq2seq")
     model = mod.ASLSeq2Seq(
         vocab_size=20,
         input_dim=POSE_DIM,
