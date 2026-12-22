@@ -31,7 +31,8 @@ if str(REPO_ROOT) not in sys.path:
 from mogloss_translator import (  # noqa: E402
     DEFAULT_T5_NAME,
     load_mogloss_translator,
-    translate_features,
+    should_abstain,
+    translate_features_with_scores,
 )
 from rtmpose_features import (  # noqa: E402
     DEFAULT_CONF_THRESHOLD,
@@ -132,6 +133,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="Block repeated n-grams during decoding (e.g. 3)")
     parser.add_argument("--repetition-penalty", type=float, default=1.0,
                         help="Penalize repeated tokens during decoding (e.g. 1.2)")
+    parser.add_argument("--no-clean-quotes", action="store_true",
+                        help="Disable cleanup of CSV-escaped double-quote artifacts")
+    parser.add_argument("--min-confidence", type=float, default=0.0,
+                        help="Abstain/flag segments with mean_token_prob below this threshold (0=off)")
+    parser.add_argument("--flag-quote-leaks", action="store_true",
+                        help="Abstain/flag segments containing CSV quote artifacts or known story leaks")
+    parser.add_argument("--abstain-mode", choices=("prefix", "omit", "keep"), default="prefix",
+                        help="How to render abstained segments in .srt/.txt")
     parser.add_argument("--smart-segment", action="store_true",
                         help="Split on hand-absent signing pauses instead of fixed windows")
     parser.add_argument("--min-pause-s", type=float, default=0.5)
@@ -259,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             continue
         t0 = time.monotonic()
-        text = translate_features(
+        res = translate_features_with_scores(
             model, tokenizer, feats_all[idx], device,
             max_frames=int(cfg.get("max_len", 1024)),
             num_beams=args.num_beams,
@@ -267,31 +276,55 @@ def main(argv: list[str] | None = None) -> int:
             no_repeat_ngram_size=args.no_repeat_ngram_size,
             repetition_penalty=args.repetition_penalty,
             ablate_visual=args.ablate_visual,
+            clean_quotes=(not args.no_clean_quotes),
         )
         dt = time.monotonic() - t0
+        abstained, abstain_reason = should_abstain(
+            res,
+            min_confidence=args.min_confidence,
+            flag_quote_leaks=args.flag_quote_leaks,
+        )
+        text = res["text"]
+        display_text = f"[uncertain] {text}" if (abstained and args.abstain_mode == "prefix") else text
+        prob_str = f"{res['mean_token_prob']:.2f}" if res["mean_token_prob"] is not None else "n/a"
+        flag_str = f" [{abstain_reason}]" if abstained else ""
         print(
             f"[{_fmt_short_time(win_start)} -> {_fmt_short_time(win_end)}] "
-            f"{text}  ({dt:.2f}s, hands={hand_frac*100:.0f}%)",
+            f"{display_text}  ({dt:.2f}s, hands={hand_frac*100:.0f}%, p={prob_str}){flag_str}",
             flush=True,
         )
-        segments.append({
+        seg = {
             "start_s": round(win_start, 2),
             "end_s": round(win_end, 2),
             "text": text,
             "frames": int(len(idx)),
             "hand_frac": round(hand_frac, 3),
             "infer_s": round(dt, 3),
-        })
+            "mean_token_logprob": round(res["sequence_score"], 4) if res["sequence_score"] is not None else None,
+            "mean_token_prob": round(res["mean_token_prob"], 4) if res["mean_token_prob"] is not None else None,
+            "quote_artifact": bool(res["quote_artifact"]),
+            "story_leak": bool(res["story_leak"]),
+            "abstained": abstained,
+            "abstain_reason": abstain_reason,
+        }
+        if res["raw_text"] != text:
+            seg["raw_text"] = res["raw_text"]
+        segments.append(seg)
 
     prefix = Path(args.output_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     srt_lines = []
     txt_lines = []
-    for i, seg in enumerate(segments, start=1):
+    cue_idx = 1
+    for seg in segments:
+        if seg["abstained"] and args.abstain_mode == "omit":
+            continue
+        out_text = f"[uncertain] {seg['text']}" if (seg["abstained"] and args.abstain_mode == "prefix") else seg["text"]
         srt_lines.append(
-            f"{i}\n{_fmt_srt_time(seg['start_s'])} --> {_fmt_srt_time(seg['end_s'])}\n{seg['text']}\n"
+            f"{cue_idx}\n{_fmt_srt_time(seg['start_s'])} --> {_fmt_srt_time(seg['end_s'])}\n{out_text}\n"
         )
-        txt_lines.append(f"[{_fmt_short_time(seg['start_s'])} -> {_fmt_short_time(seg['end_s'])}] {seg['text']}")
+        txt_lines.append(f"[{_fmt_short_time(seg['start_s'])} -> {_fmt_short_time(seg['end_s'])}] {out_text}")
+        cue_idx += 1
     prefix.with_suffix(".srt").write_text("\n".join(srt_lines), encoding="utf-8")
     prefix.with_suffix(".txt").write_text("\n".join(txt_lines) + "\n", encoding="utf-8")
     prefix.with_suffix(".json").write_text(

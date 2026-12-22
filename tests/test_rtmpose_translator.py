@@ -109,3 +109,50 @@ def test_load_features_npz_accepts_both_schemas(tmp_path):
         scores=np.ones((5, NUM_WHOLEBODY_POINTS), dtype=np.float32),
     )
     assert load_features_npz(p2).shape == (5, FRAME_DIM)
+
+
+def test_quote_cleanup_and_abstention_helpers():
+    from mogloss_translator import (
+        clean_translation_text,
+        has_quote_artifact,
+        has_story_leak,
+        should_abstain,
+    )
+
+    dirty = '"""The word ""echo"" I heard in English is a beautiful word."""'
+    assert has_quote_artifact(dirty) is True
+    assert clean_translation_text(dirty) == 'The word "echo" I heard in English is a beautiful word.'
+    assert has_story_leak('"""It\'s not a joke,"" said Mr. Wonka."') is True
+    assert has_story_leak("You need to move your feet.") is False
+
+    res = {"mean_token_prob": 0.25, "quote_artifact": True, "story_leak": False}
+    ab, reason = should_abstain(res, min_confidence=0.4, flag_quote_leaks=True)
+    assert ab is True
+    assert "low_confidence" in reason and "quote_artifact" in reason
+    assert should_abstain(res, min_confidence=0.0, flag_quote_leaks=False) == (False, "")
+
+
+def test_translate_features_with_scores_greedy_and_beam():
+    transformers = pytest.importorskip("transformers")
+    from mogloss_translator import MoGlossTranslator, translate_features_with_scores
+
+    t5_cfg = transformers.T5Config(
+        vocab_size=32,
+        d_model=16,
+        d_ff=32,
+        num_layers=1,
+        num_heads=2,
+        pad_token_id=0,
+        eos_token_id=1,
+        decoder_start_token_id=0,
+    )
+    model = MoGlossTranslator(din=FRAME_DIM, d=16, layers=1, heads=2, max_len=32, t5_config=t5_cfg)
+    model.eval()
+    tok = _DummyTokenizer()
+    feats = np.random.RandomState(2).randn(8, FRAME_DIM).astype(np.float32)
+
+    for beams in (1, 2):
+        res = translate_features_with_scores(model, tok, feats, "cpu", num_beams=beams, max_new_tokens=4)
+        assert isinstance(res["text"], str)
+        assert res["sequence_score"] is not None
+        assert 0.0 < res["mean_token_prob"] <= 1.0
