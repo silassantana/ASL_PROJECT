@@ -64,6 +64,11 @@ is CC BY-NC 4.0 research-only). However, we now have:
   - `oracle_025` `shuffle`: BLEU-4 `0.47`, WER `146.6%`, Stream B4 `4.76`
   - `oracle_025` `zero`: BLEU-4 `0.37`, WER `108.3%`, **`13/156`** unique (mode collapse), Stream B4 `0.74`
   - `pred_025` (blind 10 s `smart_segment`): BLEU-4 `3.83`, Stream B4 `8.35` (Stream WER `85.6%`) — segmentation explains only `+0.56` B4 / `+0.99` Stream B4 of the gap; domain shift, fingerspelling, caption lag, and sparse non-signing segments dominate. See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+- **Held-out How2Sign `val` 5-video benchmark (`all_data.pt`, `n = 63` human-written sentences, verified absent from all `MoGloss` Setting B splits):**
+  - **`none`**: BLEU-4 **`17.75`**, BLEU-1 **`46.14`**, WER **`74.7%`**, Tok-F1 **`45.3%`**, `63/63` unique, **Stream B4 `19.60`** (Stream WER **`72.3%`**)
+  - `shuffle`: BLEU-4 `1.98`, WER `149.8%`, Stream B4 `4.30`
+  - `zero`: BLEU-4 `0.86`, WER `99.3%`, **`15/63`** unique, Stream B4 `1.07`
+  - Per-video `none` BLEU-4 spanned `6.17` (posture) to **`29.47`** (tennis, `WER 53.3%`). See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
 
 ## Why there is still no public reproducible benchmark checked in
 

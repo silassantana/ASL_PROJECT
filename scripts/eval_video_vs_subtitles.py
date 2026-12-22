@@ -227,31 +227,78 @@ def _token_f1_overlap(pred: str, ref: str) -> float:
     return 2.0 * prec * rec / (prec + rec)
 
 
-def _stream_metrics(
+def _build_video_streams(
     pairs: list[dict], unmatched_preds: list[dict] | None = None
-) -> dict:
-    """Boundary-independent timeline metrics including any unmatched predictions."""
-    events: list[tuple[float, str]] = [
+) -> tuple[str, str]:
+    """Return ``(pred_stream, ref_stream)`` ordered by timestamp within a single video."""
+    pred_events: list[tuple[float, str]] = [
         (p["start_s"], p["prediction"]) for p in pairs if p["prediction"].strip()
     ]
     for u in unmatched_preds or []:
         if u["text"].strip():
-            events.append((u["start_s"], u["text"]))
-    events.sort(key=lambda item: item[0])
-    pred_stream = " ".join(text for _, text in events)
-    ref_stream = " ".join(p["reference"] for p in pairs)
-    sm = compute_metrics([pred_stream], [ref_stream])
-    pw = len(normalize_text(pred_stream).split())
-    rw = len(normalize_text(ref_stream).split())
+            pred_events.append((u["start_s"], u["text"]))
+    pred_events.sort(key=lambda item: item[0])
+    ref_events = sorted(((p["start_s"], p["reference"]) for p in pairs), key=lambda item: item[0])
+    return (
+        " ".join(text for _, text in pred_events),
+        " ".join(text for _, text in ref_events),
+    )
+
+
+def _score_stream_lists(pred_streams: list[str], ref_streams: list[str]) -> dict:
+    """Compute boundary-independent stream metrics over one or more per-video streams."""
+    sm = compute_metrics(pred_streams, ref_streams)
+    pred_joined = " ".join(pred_streams)
+    ref_joined = " ".join(ref_streams)
+    pw = sum(len(normalize_text(s).split()) for s in pred_streams)
+    rw = sum(len(normalize_text(s).split()) for s in ref_streams)
     return {
         "bleu": sm["bleu"],
         "bleu_1": sm["bleu_1"],
         "wer": sm["wer"],
-        "token_f1": _token_f1_overlap(pred_stream, ref_stream),
+        "token_f1": _token_f1_overlap(pred_joined, ref_joined),
         "length_ratio": float(pw / max(rw, 1)),
         "pred_words": pw,
         "ref_words": rw,
     }
+
+
+def _stream_metrics(
+    pairs: list[dict], unmatched_preds: list[dict] | None = None
+) -> dict:
+    """Boundary-independent timeline metrics including any unmatched predictions."""
+    pred_stream, ref_stream = _build_video_streams(pairs, unmatched_preds)
+    return _score_stream_lists([pred_stream], [ref_stream])
+
+
+def _aggregate_corpus_metrics(results: list[dict]) -> dict:
+    """Aggregate per-span and per-video stream metrics across multiple videos.
+
+    Each video's stream is built using only its own timestamps before scoring
+    corpus-wide, preventing cross-video timestamp interleaving.
+    """
+    by_mode_pairs: dict[str, list[dict]] = {}
+    by_mode_unmatched: dict[str, list[dict]] = {}
+    by_mode_streams: dict[str, tuple[list[str], list[str]]] = {}
+    for res in results:
+        for mode, block in res["ablations"].items():
+            pairs = block["pairs"]
+            unmatched = block.get("unmatched_preds") or []
+            by_mode_pairs.setdefault(mode, []).extend(pairs)
+            by_mode_unmatched.setdefault(mode, []).extend(unmatched)
+            ps, rs = _build_video_streams(pairs, unmatched)
+            preds_l, refs_l = by_mode_streams.setdefault(mode, ([], []))
+            preds_l.append(ps)
+            refs_l.append(rs)
+
+    corpus: dict[str, dict] = {}
+    for mode, pairs in by_mode_pairs.items():
+        if not pairs:
+            continue
+        m = _score_pairs(pairs, unmatched_preds=by_mode_unmatched.get(mode))
+        m["stream"] = _score_stream_lists(*by_mode_streams[mode])
+        corpus[mode] = m
+    return corpus
 
 
 def _score_pairs(
@@ -501,14 +548,16 @@ def _write_markdown_report(out_path: Path, results: list[dict], corpus: dict) ->
                 f"  - **PRED:** {p['prediction']}  \n"
                 f"  - **REF:**  {p['reference']}"
             )
-        lines.extend(["", "### Bottom 5 misses", ""])
-        for p in ranked[-5:]:
-            lines.append(
-                f"- `[{_fmt_time(p['start_s'])}-{_fmt_time(p['end_s'])}]` "
-                f"(F1={p['token_f1']*100:.0f}%)  \n"
-                f"  - **PRED:** {p['prediction']}  \n"
-                f"  - **REF:**  {p['reference']}"
-            )
+        bottom = ranked[5:][-5:]
+        if bottom:
+            lines.extend(["", f"### Bottom {len(bottom)} misses", ""])
+            for p in bottom:
+                lines.append(
+                    f"- `[{_fmt_time(p['start_s'])}-{_fmt_time(p['end_s'])}]` "
+                    f"(F1={p['token_f1']*100:.0f}%)  \n"
+                    f"  - **PRED:** {p['prediction']}  \n"
+                    f"  - **REF:**  {p['reference']}"
+                )
         unmatched = real.get("unmatched_preds") or []
         if unmatched:
             lines.extend(["", f"### Unmatched predictions ({len(unmatched)})", ""])
@@ -582,8 +631,6 @@ def main(argv: list[str] | None = None) -> int:
         model, tokenizer, cfg = load_mogloss_translator(args.checkpoint, device, t5_name=args.t5_model)
 
     results: list[dict] = []
-    corpus_pairs: dict[str, list[dict]] = {}
-    corpus_unmatched: dict[str, list[dict]] = {}
     for entry in entries:
         name = entry["name"]
         raw_ref = parse_subtitles(entry["subtitles"])
@@ -647,14 +694,8 @@ def main(argv: list[str] | None = None) -> int:
                 min_hand_frac=args.min_hand_frac,
             )
         results.append(res)
-        for mode, block in res["ablations"].items():
-            corpus_pairs.setdefault(mode, []).extend(block["pairs"])
-            corpus_unmatched.setdefault(mode, []).extend(block.get("unmatched_preds") or [])
 
-    corpus_metrics = {
-        mode: _score_pairs(pairs, unmatched_preds=corpus_unmatched.get(mode))
-        for mode, pairs in corpus_pairs.items() if pairs
-    } if len(results) > 1 else {}
+    corpus_metrics = _aggregate_corpus_metrics(results) if len(results) > 1 else {}
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

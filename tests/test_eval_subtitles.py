@@ -153,3 +153,23 @@ def test_pred_srt_and_model_share_hand_visibility_filter(tmp_path):
     assert v["span_filter"] == "min_hand_frac=0.25"
     assert v["ablations"]["none"]["metrics"]["num_examples"] == 1
     assert v["ablations"]["none"]["metrics"]["bleu"] > 99.0
+
+
+def test_corpus_stream_does_not_interleave_multi_video_timestamps(tmp_path):
+    entries = []
+    for name, text in [
+        ("vid_a", "the quick brown fox jumps over the lazy dog"),
+        ("vid_b", "american sign language translation uses hands and face"),
+    ]:
+        srt = tmp_path / f"{name}.srt"
+        srt.write_text(f"1\n00:00:00,000 --> 00:00:04,000\n{text}\n", encoding="utf-8")
+        entries.append({"name": name, "subtitles": str(srt), "pred_srt": str(srt)})
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(entries), encoding="utf-8")
+    out_dir = tmp_path / "eval_multi"
+    rc = eval_main(["--manifest", str(manifest), "--out-dir", str(out_dir)])
+    assert rc == 0
+    corpus = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))["corpus"]["none"]
+    assert corpus["stream"]["wer"] == 0.0
+    assert corpus["stream"]["bleu"] > 99.0
+    assert "Bottom" not in (out_dir / "report.md").read_text(encoding="utf-8")

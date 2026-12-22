@@ -143,3 +143,35 @@ Artifacts (kept off GitHub):
 - Windows: `D:\asl_data\samples\eval_csk_ablation\` (`pred_025`, `oracle_025`, `oracle_all`), `D:\asl_data\samples\csk.en.vtt`, `D:\asl_data\samples\csk_ablation_results.tar`
 - `arch-lan`: `/home/silass/asl_data/samples/csk_ablation_results.tar`, `/home/silass/asl_data/samples/csk.en.vtt`
 - Google Drive: `gdrive:ASL_PROJECT_Colab/samples/` (`csk_ablation_results.tar`, `christine_sun_kim_rtm_full.npz`, `csk.en.vtt`, `christine_sun_kim_full.srt`)
+
+## Held-out How2Sign `val` 5-video benchmark (`n = 63`, human captions)
+
+Ran `eval_video_vs_subtitles.py --manifest` on 5 diverse raw How2Sign `val` videos from `D:\how-to-sign\raw_videos` (downscaled to `640×360 @ 12 fps`, `42.7 MB` total) with `HenryH101/MoGloss` **`all_data.pt`** (`cc-by-nc-4.0`, research only) and `min_hand_frac=0.0` on Colab T4 (`0.39` compute units; `195.34` remaining).
+
+- **Leakage check (verified directly on `HenryH101/MoGloss`):** All 5 video IDs returned `False` (case-insensitive) in `splits/setting_b/train.txt`, `val.txt`, `joint_train.txt`, `translation_train.txt` (`470,238` lines), and `val_600.txt`.
+- **Evaluator fix included with this run:** Multi-video `corpus.stream` previously sorted predictions across all videos by timestamp while keeping references in manifest order, inflating `none` stream WER from `72.3%` to `90.6%`. Fixed via per-video `_aggregate_corpus_metrics()` (unit-tested in `tests/test_eval_subtitles.py`), and `Bottom` misses no longer overlap `Top 5` on short videos.
+
+### Corpus-wide aggregate (`n = 63` human-written sentences, `1,211` ref words)
+
+| Ablation | BLEU-4 | BLEU-1 | WER | Tok-F1 | LenR | Uniq | Stream WER | Stream B4 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`none` (real)** | **`17.75`** | **`46.14`** | **`74.7%`** | **`45.3%`** | **`0.97`** | **`63`** | **`72.3%`** | **`19.60`** |
+| `shuffle` | `1.98` | `17.82` | `149.8%` | `24.3%` | `1.61` | `63` | `143.3%` | `4.30` |
+| `zero` | `0.86` | `15.59` | `99.3%` | `14.3%` | `0.84` | **`15`** | `91.5%` | `1.07` |
+
+### Per-video breakdown (`none` vs `shuffle` / `zero`)
+
+| Video | Topic | Clips | Real B4 | Shuf B4 | Zero B4 | Real WER | Real Tok-F1 | Real Stream B4 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `DwlVtUKfv3s-5-rgb_front` | Tennis | `7/7` | **`29.47`** | `1.44` | `1.40` | **`53.3%`** | **`63.4%`** | **`30.48`** |
+| `Eh2AVkAQsxI-5-rgb_front` | Hair highlights | `19/19` | **`21.99`** | `1.76` | `1.25` | **`68.2%`** | `42.4%` | **`23.73`** |
+| `bb1Z5dw4N-s-8-rgb_front` | Public speaking | `12/12` | **`12.45`** | `4.12` | `1.76` | `80.2%` | `48.1%` | `15.94` |
+| `bUFsn9GQsCg-8-rgb_front` | LAPD feral cats | `15/15` | **`9.42`** | `0.65` | `0.63` | `82.0%` | `42.4%` | `9.74` |
+| `_7uBzSGPQis-5-rgb_front` | Posture / yoga | `10/10` | **`6.17`** | `0.72` | `0.50` | `94.6%` | `39.3%` | `7.04` |
+
+Comparison with out-of-domain `S5sr1RY-uoo` (`BLEU-4=4.39`, `WER=99.1%`, `Stream B4=9.34`): clean studio framing, human-aligned timestamps, and matching instructional domain jump BLEU-4 **4×** (`4.39 → 17.75`, `real` beats `zero` by **`20.6×`** and `shuffle` by **`9.0×`**) and cut WER by **24.4 pts** (`99.1% → 74.7%`).
+
+Artifacts (kept off GitHub):
+- Windows: `D:\asl_data\samples\h2s_val_5\eval_out\` (`report.md`, `summary.json`), `h2s_val_results.tar`
+- `arch-lan`: `/home/silass/asl_data/samples/h2s_val_results.tar`
+- Google Drive: `gdrive:ASL_PROJECT_Colab/samples/h2s_val_5/h2s_val_results.tar`
