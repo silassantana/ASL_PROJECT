@@ -138,7 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-confidence", type=float, default=0.0,
                         help="Abstain/flag segments with mean_token_prob below this threshold (0=off)")
     parser.add_argument("--flag-quote-leaks", action="store_true",
-                        help="Abstain/flag segments containing CSV quote artifacts or known story leaks")
+                        help="Abstain/flag segments containing CSV quote artifacts")
+    parser.add_argument("--flag-story-leaks", action="store_true",
+                        help="Abstain/flag segments containing known storybook hallucination phrases")
     parser.add_argument("--abstain-mode", choices=("prefix", "omit", "keep"), default="prefix",
                         help="How to render abstained segments in .srt/.txt")
     parser.add_argument("--smart-segment", action="store_true",
@@ -283,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             res,
             min_confidence=args.min_confidence,
             flag_quote_leaks=args.flag_quote_leaks,
+            flag_story_leaks=args.flag_story_leaks,
         )
         text = res["text"]
         display_text = f"[uncertain] {text}" if (abstained and args.abstain_mode == "prefix") else text

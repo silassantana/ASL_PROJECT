@@ -64,17 +64,17 @@ def should_abstain(
     *,
     min_confidence: float = 0.0,
     flag_quote_leaks: bool = False,
+    flag_story_leaks: bool = False,
 ) -> tuple[bool, str]:
     """Decide whether to abstain/flag a scored translation result."""
     reasons: list[str] = []
     prob = result.get("mean_token_prob")
     if min_confidence > 0.0 and prob is not None and prob < min_confidence:
         reasons.append(f"low_confidence({prob:.3f}<{min_confidence:.3f})")
-    if flag_quote_leaks and (result.get("quote_artifact") or result.get("story_leak")):
-        if result.get("story_leak"):
-            reasons.append("story_leak")
-        elif result.get("quote_artifact"):
-            reasons.append("quote_artifact")
+    if flag_story_leaks and result.get("story_leak"):
+        reasons.append("story_leak")
+    if flag_quote_leaks and result.get("quote_artifact"):
+        reasons.append("quote_artifact")
     return (bool(reasons), ",".join(reasons))
 
 RESEARCH_CHECKPOINTS = {

@@ -131,6 +131,10 @@ def test_quote_cleanup_and_abstention_helpers():
     assert "low_confidence" in reason and "quote_artifact" in reason
     assert should_abstain(res, min_confidence=0.0, flag_quote_leaks=False) == (False, "")
 
+    story = {"mean_token_prob": 0.9, "quote_artifact": False, "story_leak": True}
+    assert should_abstain(story, flag_quote_leaks=True) == (False, "")
+    assert should_abstain(story, flag_story_leaks=True) == (True, "story_leak")
+
 
 def test_translate_features_with_scores_greedy_and_beam():
     transformers = pytest.importorskip("transformers")
