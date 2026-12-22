@@ -28,12 +28,20 @@ record what is actually measured today.
 
 ## Next milestones (priority order)
 
-### 1. Head-to-head base-model comparison (`Uni-Sign` vs `MoGloss`)
+### 1. Head-to-head base-model comparison (`Uni-Sign` vs `MoGloss`) — DONE 2026-12-22
 Evaluate `ZechengLi19/Uni-Sign` (`how2sign_pose_only_slt.pth`, published
 re-scored `14.94` norm B4) side-by-side against `MoGloss` (`all_data.pt`,
 `11.16` norm B4 / `10.38` 13a on How2Sign test, `4.39` / `9.34` stream on CSK)
 on **both** the official `2,342`-clip How2Sign `test` split and the
 out-of-domain 23.4-min `S5sr1RY-uoo` walkthrough with `none`/`shuffle`/`zero`.
+
+**Result:** on the common **2,342** How2Sign test IDs, Uni-Sign wins in-domain
+(`14.95` vs MoGloss `11.16` norm B4; `14.51` vs `10.38` 13a). On the same
+**156** CSK spans with matched decoding, MoGloss wins out-of-domain (`4.39` vs
+Uni-Sign `1.96` B4; stream B4 `9.34` vs `5.87`). **Decision: keep MoGloss as
+the primary base for the in-the-wild community translator; Uni-Sign is an
+in-domain specialist / potential teacher or ensemble member.** Details:
+[docs/UNISIGN_VS_MOGLOSS_2026-12-22.md](docs/UNISIGN_VS_MOGLOSS_2026-12-22.md).
 
 **Done when:** winner is picked on both in-domain accuracy and in-the-wild
 generalization, with concrete failure modes cataloged (fingerspelling, rare

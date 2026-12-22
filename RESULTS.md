@@ -74,6 +74,7 @@ is CC BY-NC 4.0 research-only). However, we now have:
   - `shuffle`: norm BLEU-4 `1.11` (WER `159.81%`, `13a` `1.04`)
   - `zero`: norm BLEU-4 `0.90` (WER `100.72%`, `13a` `0.89`, **`24/2,342`** unique mode collapse)
   - Per-video spread (`138` videos, `n ≥ 5`): min `0.25`, P25 `3.79`, median **`7.52`**, P75 `14.17`, max `53.95` (the 5-video `val` sample at `17.75` sat above P75; `WER = 96.64%` confirms uneven real-world reliability). Uses MoGloss pre-extracted keypoints; signer overlap not yet audited. See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md) and [docs/COMMERCIAL_DATA_AUDIT.md](docs/COMMERCIAL_DATA_AUDIT.md).
+- **Head-to-head, same IDs (2026-12-22):** comparing Uni-Sign's released How2Sign test predictions with our MoGloss run on the common **2,342** IDs, Uni-Sign wins in-domain: norm B4 **`14.95`** (B1 `37.81`, WER `82.42%`, 13a **`14.51`**) vs MoGloss `11.16` / `30.40` / `96.64%` / `10.38`. On the same **156** CSK `oracle_025` spans with matched decoding, the ordering flips: MoGloss **`4.39`** norm B4 / Stream B4 **`9.34`** vs Uni-Sign `1.96` / `5.87` (Uni-Sign still grounded: none 1.96 vs shuffle 0.51 vs zero 0.28). **Decision: keep MoGloss as primary for the in-the-wild community translator; Uni-Sign is an in-domain specialist.** See [docs/UNISIGN_VS_MOGLOSS_2026-12-22.md](docs/UNISIGN_VS_MOGLOSS_2026-12-22.md).
 
 ## Why there is still no public reproducible benchmark checked in
 
