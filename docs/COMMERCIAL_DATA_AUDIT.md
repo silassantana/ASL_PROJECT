@@ -1,5 +1,14 @@
 # Commercial Data Provenance Audit & Signer-Disjoint Split Spec (2026-12-22)
 
+> **UPDATE (2026-12-22 — Track A Chosen):** The project owner confirmed this
+> translator is **strictly free, non-commercial, and built for the Deaf
+> community** (MIT code, **`CC BY-NC 4.0`** distributed weights with full
+> attribution, zero ads/paid tiers/monetization). Accordingly, we are
+> proceeding immediately on the non-commercial `CC BY-NC 4.0` research stack
+> (`MoGloss`, `Uni-Sign`, `How2Sign`). Keep **`OpenASL` (`CC BY-NC-ND 4.0`)**
+> cautious regarding derivative redistribution. This document is preserved as
+> the audit record and blueprint if a commercial fork is ever pursued later.
+
 > **Purpose:** Gate our next milestone — training our own commercial-clean MIT
 > `207`-d RTMPose + `MoGlossTranslator` pipeline — behind an explicit
 > **license/provenance firewall**, a **locked signer-disjoint split**, and

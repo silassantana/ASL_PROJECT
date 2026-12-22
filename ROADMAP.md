@@ -15,42 +15,51 @@ record what is actually measured today.
   COCO-WholeBody) + standalone MIT `mogloss_translator.py` (`MotionEncoder →
   Linear → T5-base`) + video/long-video/webcam CLIs run locally on Windows CPU
   and Colab T4 (research-only `cc-by-nc-4.0` weights from `HenryH101/MoGloss`).
-- **What is still missing for market release:** **our own commercial-clean
-  trained weights** (zero `cc-by-nc-4.0` training data/weights), better
-  sentence-boundary segmentation, hallucination/confidence filtering, and
-  Deaf-signer evaluation.
+- **Project license direction (decided 2026-12-22 — Track A):** This tool is
+  **strictly free, non-commercial, and built for the Deaf community** — MIT
+  code, **`CC BY-NC 4.0`** distributed weights with full upstream attribution,
+  no ads/paid tiers/monetization, and explicit safety disclaimers (never
+  medical/legal/emergency interpreting). That unlocks `HenryH101/MoGloss`
+  (`1,112 h` RTMPose shards + weights), `ZechengLi19/Uni-Sign`, and `How2Sign`
+  immediately. (`OpenASL` `CC BY-NC-ND 4.0` stays quarantined until counsel
+  reviews derivative redistribution; direct scraping of Standard YouTube
+  License videos remains off-limits.) If a commercial fork is ever needed
+  later, see [docs/COMMERCIAL_DATA_AUDIT.md](docs/COMMERCIAL_DATA_AUDIT.md).
 
 ## Next milestones (priority order)
 
-### 1. Real sentence-boundary segmentation & confidence filtering
-Replace fixed `0.5s` hand-absent pause splitting in
-`scripts/translate_long_video.py` with cadence/motion-boundary segmentation
-(inspired by `StreamSLST`, `arXiv:2611.00055`), and add low-confidence
-abstention so out-of-domain segments flag uncertainty instead of emitting
-training-corpus leaks (e.g., `"Mr. Wonka"`, `"Mrs. Teavee"`).
+### 1. Head-to-head base-model comparison (`Uni-Sign` vs `MoGloss`)
+Evaluate `ZechengLi19/Uni-Sign` (`how2sign_pose_only_slt.pth`, published
+re-scored `14.94` norm B4) side-by-side against `MoGloss` (`all_data.pt`,
+`11.16` norm B4 / `10.38` 13a on How2Sign test, `4.39` / `9.34` stream on CSK)
+on **both** the official `2,342`-clip How2Sign `test` split and the
+out-of-domain 23.4-min `S5sr1RY-uoo` walkthrough with `none`/`shuffle`/`zero`.
 
-**Done when:** evaluated on cached in-the-wild RTMPose traces (starting with
-`christine_sun_kim_rtm_full.npz`) and How2Sign test clips, showing fewer
-mid-sentence splits and fewer obvious hallucinated proper nouns.
+**Done when:** winner is picked on both in-domain accuracy and in-the-wild
+generalization, with concrete failure modes cataloged (fingerspelling, rare
+vocab, domain hallucinations).
 
-### 2. Commercial-clean training pipeline (`207`-d RTMPose + 2-stage pretraining)
-Adopt the proven 2026 recipe (`MoGloss`, `arXiv:2611.25333`, MIT code):
-Stage 1 masked motion modeling → Stage 2 joint masked motion + pseudo-gloss /
-sentence-embedding grounding → Stage 3 linear + `T5-base` (or `T5-small` at
-`12 fps` for edge/mobile per `arXiv:2605.09554`), optionally followed by GRPO
-(`RVLF`, `arXiv:2512.07273`). Audit all upstream dataset licenses (e.g.
-YouTube-ASL CC BY 4.0 and licensed Deaf-community data) before training any
-commercial checkpoint.
+### 2. Build/fine-tune the best free community model (`207`-d RTMPose)
+Starting from the strongest `CC BY-NC 4.0` base/shards (`MoGloss` `1,112 h`
+RTMPose data or `Uni-Sign`), improve real-world usability:
+- Fine-tuning / adaptation & anti-hallucination decoding + low-confidence
+  abstention (so silent gallery walks / B-roll emit blank/uncertain instead of
+  `"Mr. Wonka"`).
+- Cadence/motion-boundary segmentation (secondary to model/vocab quality;
+  oracle boundaries added `+0.56` B4 on CSK).
+- Distillation / lighter `T5-small` @ `12 fps` (`arXiv:2605.09554`) or
+  streaming (`SHuBERT-ByT5`, `arXiv:2607.09611`) so Deaf users can run it free
+  on consumer CPUs/laptops without a data-center GPU.
 
-**Done when:** a commercial-clean checkpoint trained with this MIT pipeline
-beats `zero` and `shuffle` decisively on a held-out signer-disjoint test split
-and has documented data-license provenance.
+**Done when:** beats our frozen baseline (`MoGloss all_data.pt`: `11.16` norm
+B4 / `96.64%` WER on How2Sign test, `4.39` / `99.1%` on CSK) with
+`none > shuffle > zero` and lower hallucination rate on sparse spans.
 
 ### 3. Deaf-community evaluation & semantic metrics
 Move beyond surface BLEU/WER by adding semantic evaluation (BLEURT /
 question-based checks like `SLU-2K`, `arXiv:2606.03788`) and structured
 evaluation with Deaf ASL signers, including clear UX limits (never presenting
-research outputs as medical/legal interpreting).
+model outputs as medical/legal/emergency interpreting) and full attribution.
 
 ### 4. Legacy / completed items from 2026-11–12
 - **Pretrained encoder loading in `train_seq2seq.py`:** done (with `conv_kernel=8` alignment and segment-H5 support in `train_temporal_encoder.py`).
