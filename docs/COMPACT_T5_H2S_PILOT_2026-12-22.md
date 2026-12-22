@@ -69,8 +69,20 @@ CPU student likely needs YouTube-ASL and/or teacher distillation from MoGloss.
 - Teacher: MoGloss `all_data.pt` (CC-BY-NC-4.0) on the T4, beam 4, max_new 64,
   no_repeat_ngram 3, repetition penalty 1.2, outputs + `mean_token_prob` +
   quote/story flags. Smoke test: 40 rows in 12 s, clean outputs; full run started
-  on all 20,572 clips (resumable JSONL
-  `/content/distill_yt_pilot/teacher_pilot20k.jsonl`), about 2.5 h.
-- Next: compare MoGloss teacher outputs against source YouTube-ASL captions,
-  then train a compact student on the teacher-labeled pilot and a human-caption
-  control; evaluate both on held-out YT val and the How2Sign 250 val/2,342 test.
+  on all 20,572 clips and finished (~40 min; 20,000 train after a resume-bug fix
+  skipped the already-done train rows, then 572 val).
+- Teacher output quality against source YouTube-ASL captions (normalized):
+  **train B4 34.20 / B1 52.90 / WER 60.5%** (20,000 rows; mean p 0.682;
+  18,982 unique; 1,644 quote artifacts; 54 known story leaks); **val B4 19.00 /
+  B1 41.25 / WER 79.5%** (572 rows; mean p 0.634; 572 unique; 39 quote
+  artifacts; 0 story leaks). Quote artifacts are cleaned in the `text` field
+  used as labels. The teacher was trained on YouTube-ASL, so these are
+  in-domain teacher-vs-captions numbers, not student results.
+- Teacher JSONL: `D:\asl_data\distill_yt_pilot\teacher_pilot20k.jsonl` (local,
+  also backed up to `gdrive:ASL_PROJECT_Colab/distill_yt_pilot/`).
+- Started an 8-epoch compact student on the teacher labels (`train_compact_yt.py
+  --targets teacher`, 20k train / 572 held-out val). Epoch-1 val: B4 0.013
+  after 287 s. A matched human-caption control run is planned next.
+- Next: finish teacher-labelled run; run the human-caption control; evaluate
+  both on held-out YT val and the How2Sign 250 val / 2,342 test; also evaluate
+  the H2S-only best checkpoint on the full test (not done yet).
