@@ -69,11 +69,11 @@ is CC BY-NC 4.0 research-only). However, we now have:
   - `shuffle`: BLEU-4 `1.98`, WER `149.8%`, Stream B4 `4.30`
   - `zero`: BLEU-4 `0.86`, WER `99.3%`, **`15/63`** unique, Stream B4 `1.07`
   - Per-video `none` BLEU-4 spanned `6.17` (posture) to **`29.47`** (tennis, `WER 53.3%`). See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
-- **Full official How2Sign `test` split (`all_data.pt`, `2,342/2,342` clips, `0/2,342` leakage across all Setting B splits):**
-  - **`none`**: norm BLEU-4 **`11.16`** (B1 `30.40`, WER `96.64%`), **`sacreBLEU-13a` `10.38`** (vs paper's `9.79` Setting A), `2,254/2,342` unique
+- **Full official How2Sign `test` split (`all_data.pt`, `2,342/2,342` clips, `0/2,342` video-ID overlap across all Setting B splits — external-checkpoint evaluations now frozen):**
+  - **`none`**: norm BLEU-4 **`11.16`** (B1 `30.40`, WER `96.64%`), **`sacreBLEU-13a` `10.38`** (Setting B; same ballpark as paper's `9.79` Setting A, not apples-to-apples), `2,254/2,342` unique. Trails re-scored `Uni-Sign` pose-only (`14.94` norm BLEU-4).
   - `shuffle`: norm BLEU-4 `1.11` (WER `159.81%`, `13a` `1.04`)
   - `zero`: norm BLEU-4 `0.90` (WER `100.72%`, `13a` `0.89`, **`24/2,342`** unique mode collapse)
-  - Per-video spread (`138` videos, `n ≥ 5`): min `0.25`, P25 `3.79`, median **`7.52`**, P75 `14.17`, max `53.95` (the 5-video `val` sample at `17.75` sat above P75; `WER = 96.64%` confirms uneven real-world reliability). See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+  - Per-video spread (`138` videos, `n ≥ 5`): min `0.25`, P25 `3.79`, median **`7.52`**, P75 `14.17`, max `53.95` (the 5-video `val` sample at `17.75` sat above P75; `WER = 96.64%` confirms uneven real-world reliability). Uses MoGloss pre-extracted keypoints; signer overlap not yet audited. See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md) and [docs/COMMERCIAL_DATA_AUDIT.md](docs/COMMERCIAL_DATA_AUDIT.md).
 
 ## Why there is still no public reproducible benchmark checked in
 
@@ -217,18 +217,24 @@ Notes:
   must have been written after the December 2026 time-grid fix; the segment
   split is video-level only and is not signer-held-out.
 
-## What would make a result reproducible
+## What makes an in-repo commercial result citable
 
-A result becomes citable here when all of the following exist:
+The external `MoGloss` / `Uni-Sign` runs above establish reference baselines on
+research-only (`cc-by-nc-4.0`) checkpoints, and our 270-video `pose2t5_v1` run
+(`BLEU-4 = 1.62`) proves grounding inside this repo. External-checkpoint
+evaluations are now **frozen**. For our own **commercial-clean** model to be
+considered reproducible and citable here, all of the following must exist:
 
-1. A fixed public split, checked in or published, with a documented license.
+1. An audited commercial-clean corpus and locked **signer-disjoint** split with
+   documented chain of title (see
+   [docs/COMMERCIAL_DATA_AUDIT.md](docs/COMMERCIAL_DATA_AUDIT.md)).
 2. A deterministic training command (seed, config, hardware noted) that anyone
-   can run.
-3. A published checkpoint, or a model small enough to retrain cheaply.
-4. An evaluation script that writes `metrics.json` (BLEU via `sacrebleu`, WER
-   via `jiwer` or a documented equivalent) over a held-out test split.
-5. The command and output added to this file, plus a note on what the number
-   does and does not show.
-
-That is roadmap milestone 4. Until then, no BLEU/WER value in this repository
-should be presented as a current result.
+   with access to the corpus can run.
+3. A retained checkpoint produced solely from commercial-clean inputs and
+   permissively licensed backbones.
+4. An evaluation script writing `metrics.json` (`sacrebleu`, `jiwer`,
+   `none`/`shuffle`/`zero` controls, and per-video spread) over the locked
+   held-out test split — **plus** semantic/Deaf-signer evaluation before any
+   user-facing quality claim.
+5. The command, outputs, and explicit comparison against our frozen external
+   reference points recorded in this file.

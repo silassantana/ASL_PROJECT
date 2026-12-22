@@ -197,9 +197,13 @@ Evaluated `HenryH101/MoGloss` **`all_data.pt`** (`cc-by-nc-4.0`, Setting B, rese
 - Max: **`53.95`** (`fzNnTgHa1lM`, `n=6` — violin double-stops; *"working in the third we're going to G and D and again, you'll see here that your first chord is really acting as an anchor..."*)
 
 Key takeaways:
-- Our standalone MIT `MoGlossTranslator` loader reproduces/exceeds the MoGloss paper's Setting A reference (`sacreBLEU-13a = 10.38` for Setting B `all_data.pt` vs paper's `9.79` for Setting A).
+- **External-checkpoint evaluations are now frozen** after this run; treat these numbers strictly as reference baselines, not as our own trained model or a SOTA claim.
+- Our standalone MIT `MoGlossTranslator` loader ran Setting B `all_data.pt` at `sacreBLEU-13a = 10.38` (same ballpark as MoGloss's published Setting A `9.79`, though **not** an apples-to-apples reproduction because the settings differ). On the same normalized `asl_metrics.py` scale, this `11.16` trails the re-scored `Uni-Sign` pose-only How2Sign test score (`14.94`).
 - Strong temporal grounding holds across the full official split: `none` beats `shuffle` by **`10.1×`** (`11.16` vs `1.11`) and `zero` by **`12.4×`** (`11.16` vs `0.90`), with **`2,254/2,342`** (`96.2%`) unique outputs vs **`24/2,342`** (`1.0%`) mode collapse when blanked.
+- **Scope caveats:** This run used MoGloss's pre-extracted RTMPose keypoints (testing the decoder on fixed features, not our own extractor end-to-end) and audited **video-ID** overlap only — not **signer** overlap across splits.
 - **Reality check:** The earlier 5-video `val` sample (`17.75`) sat above **P75** of the full test distribution (`median = 7.52`), and overall `WER = 96.64%` confirms **general reliability is still far from production** — especially on rare/domain-specific vocabulary.
+
+Next step: commercial-clean data/provenance audit and locked signer-disjoint split before writing new training code — see [COMMERCIAL_DATA_AUDIT.md](COMMERCIAL_DATA_AUDIT.md).
 
 Artifacts (kept off GitHub):
 - Windows: `D:\asl_data\samples\h2s_test_full\eval_out\` (`report.md`, `summary.json`, `predictions_{none,zero,shuffle}.jsonl`), `h2s_test_full_results.tar`

@@ -38,9 +38,11 @@ captions: 11,093 videos and 984 hours of footage (per the
 The ID list is distributed in the public Google Cloud bucket
 [`gresearch/youtube-asl`](https://console.cloud.google.com/storage/browser/gresearch/youtube-asl).
 This repository carries a copy of that ID list (`youtube_asl_video_ids.txt`;
-the official README describes 11,093 videos and the tracked list has 11,095
-entries) and uses `yt-dlp` to download each video for pose extraction.
+the official README describes 11,093 videos and the tracked list has 11,096
+unique entries) and uses `yt-dlp` to download each video for pose extraction.
 No video content, landmark arrays, or captions are redistributed here.
+See [docs/COMMERCIAL_DATA_AUDIT.md](docs/COMMERCIAL_DATA_AUDIT.md) for the
+chain-of-title rules required before any commercial training run.
 
 If you use YouTube-ASL, cite:
 
