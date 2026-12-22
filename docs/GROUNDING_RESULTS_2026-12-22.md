@@ -105,4 +105,41 @@ After literature survey (see `arXiv:2611.25333` MoGloss, `arXiv:2501.15187` Uni-
 
 ### Engineering decision
 
-`ASL_PROJECT` now ships the compact **`207`-dim RTMPose format** (`rtmpose_features.py`), a standalone MoGloss-compatible **`MotionEncoder -> Linear -> T5-base` loader** (`mogloss_translator.py`), a video CLI (`scripts/translate_video.py`), and a live webcam demo (`scripts/live_translator_demo.py`). Next commercial step: train this clean MIT architecture on commercial-clean data (e.g. YouTube-ASL / licensed Deaf-community datasets) and verify with Deaf signers.
+`ASL_PROJECT` now ships the compact **`207`-dim RTMPose format** (`rtmpose_features.py`), a standalone MoGloss-compatible **`MotionEncoder -> Linear -> T5-base` loader** (`mogloss_translator.py`), a video CLI (`scripts/translate_video.py`), a chunked long-video CLI (`scripts/translate_long_video.py`), a subtitle evaluation harness (`scripts/eval_video_vs_subtitles.py`, commit `ca1952b`), and a live webcam demo (`scripts/live_translator_demo.py`). Next commercial step: train this clean MIT architecture on commercial-clean data (e.g. YouTube-ASL / licensed Deaf-community datasets) and verify with Deaf signers.
+
+## In-the-wild video vs. subtitle benchmark (`S5sr1RY-uoo`, 23.4 min)
+
+First real full-length evaluation against held-out English subtitles (`csk.en.vtt`, YouTube auto-captions of the interpreter voiceover: `444` raw cues → `162` merged spans after rolling WebVTT deduplication). All predictions come strictly from **2D RTMPose keypoints** (`christine_sun_kim_rtm_full.npz`, ~12 fps) fed into `HenryH101/MoGloss` **`all_data.pt`** (`cc-by-nc-4.0`, research only) — zero audio or subtitle input. Run on Colab T4 (`ca1952b`, cost `0.29` compute units; `195.73` remaining).
+
+| Run | Mode | Spans (used/total) | Filter | BLEU-4 | BLEU-1 | WER | Tok-F1 | LenR | Uniq | Unmatched | Stream WER | Stream B4 |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| `pred_all` (blind 10 s `smart_segment`) | `none` | `162/162` | none | 3.62 | 14.42 | 104.2% | 17.2% | 0.68 | 129 | 3 (17w) | 85.7% | 8.02 |
+| `pred_025` (blind 10 s `smart_segment`) | `none` | `156/162` | `min_hand_frac=0.25` | 3.83 | 15.28 | 104.4% | 17.9% | 0.71 | — | 4 (20w) | 85.6% | 8.35 |
+| **`oracle_025`** (caption boundaries) | **`none`** | **`156/162`** | `min_hand_frac=0.25` | **4.39** | **18.55** | **99.1%** | **21.8%** | **0.80** | **156** | 0 (0w) | 87.0% | **9.34** |
+| `oracle_025` (caption boundaries) | `shuffle` | `156/162` | `min_hand_frac=0.25` | 0.47 | 13.02 | 146.6% | 16.2% | 1.50 | 156 | 0 (0w) | 135.7% | 4.76 |
+| `oracle_025` (caption boundaries) | `zero` | `156/162` | `min_hand_frac=0.25` | 0.37 | 11.37 | 108.3% | 12.1% | 0.87 | **13** | 0 (0w) | 92.9% | 0.74 |
+| `oracle_all` (caption boundaries) | `none` | `162/162` | `min_hand_frac=0.00` | 4.26 | 18.37 | 99.1% | 21.6% | 0.81 | 162 | 0 (0w) | 87.1% | 9.34 |
+
+Key findings:
+- **Strong visual grounding on real long-form video (`156/162` spans):** `none` beats `zero` by **`11.9×`** on per-span BLEU-4 (`4.39` vs `0.37`) and **`12.6×`** on boundary-independent Stream B4 (`9.34` vs `0.74`), with `156/156` unique predictions vs **`13/156`** mode collapse when blanked. `none` beats `shuffle` by **`9.3×`** on BLEU-4 (`4.39` vs `0.47`) and **47.5 pts** lower WER (`99.1%` vs `146.6%`).
+- **Segmentation vs model error:** Moving from blind 10 s `smart_segment` cuts (`pred_025`) to exact caption boundaries (`oracle_025`) gained `+0.56` BLEU-4 (`3.83 → 4.39`) and `+0.99` Stream B4 (`8.35 → 9.34`). Most remaining error comes from **domain shift / fingerspelling / caption lag / sparse non-signing segments** (e.g. `[20:03–20:30]` spans 27 s of gallery walk with ref `"floor."`, triggering storybook hallucinations like `"Mr. Wonka"` and `"the little old lady"`).
+- **Stream vs per-span alignment:** On blind `smart_segment` outputs, per-span `B4=3.62 / WER=104.2%` severely understated continuity compared to full-timeline `Stream B4=8.02 / Stream WER=85.7%` because 10 s cuts straddled caption boundaries.
+
+Representative `oracle_025` examples:
+- `[00:08–00:15]` REF: *"The word echo I think in English is a beautiful"*
+  - `none`: *"The word 'echo' I heard in English is a beautiful word."*
+  - `shuffle`: *"We have a pedagogical e-book with English words in English, Spanish, and Portuguese..."*
+  - `zero`: *"I'm going to show you a few examples of what you can do."*
+- `[00:57–01:06]` REF: *"The title of my show is All Day All Night. And this idea of all day all"*
+  - `none`: *"The theme is 'All Day, All Night.'"*
+  - `shuffle`: *"He won the gold medal and went on to play in the NBA, the Philadelphia Eagles..."*
+  - `zero`: *"I'm going to show you a few examples of what you can do."*
+- `[15:21–15:30]` REF: *"community and because of our limited access to education that means that there are not that many job"*
+  - `none`: *"Because of our limited access to education, there aren't many professional opportunities."*
+  - `shuffle`: *"What does it mean to be a teacher or a family member?..."*
+  - `zero`: *"I'm going to show you a few examples of what you can do."*
+
+Artifacts (kept off GitHub):
+- Windows: `D:\asl_data\samples\eval_csk_ablation\` (`pred_025`, `oracle_025`, `oracle_all`), `D:\asl_data\samples\csk.en.vtt`, `D:\asl_data\samples\csk_ablation_results.tar`
+- `arch-lan`: `/home/silass/asl_data/samples/csk_ablation_results.tar`, `/home/silass/asl_data/samples/csk.en.vtt`
+- Google Drive: `gdrive:ASL_PROJECT_Colab/samples/` (`csk_ablation_results.tar`, `christine_sun_kim_rtm_full.npz`, `csk.en.vtt`, `christine_sun_kim_full.srt`)

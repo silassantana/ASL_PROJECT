@@ -58,7 +58,12 @@ is CC BY-NC 4.0 research-only). However, we now have:
   - OpenASL test (`n=976`): **BLEU-4 `22.90`**, BLEU-1 `47.77`, WER `72.92%`
 - **`MoGloss` (`arXiv:2611.25333`, paper Table, Setting A, `sacreBLEU`, pose-only):**
   - How2Sign **`9.79`**, ASL STEM **`22.00`**, OpenASL **`27.84`** (beats Uni-Sign pose+RGB `22.36`).
-- Live side-by-side tests on 3 raw How2Sign test MP4s (and a full 23.4-minute in-the-wild ASL walkthrough via `scripts/translate_long_video.py`, purely from visual keypoints) confirmed strong `real > shuffle > zero` grounding. See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+- Live side-by-side tests on 3 raw How2Sign test MP4s confirmed strong `real > shuffle > zero` grounding.
+- **First full-length in-the-wild subtitle benchmark (`S5sr1RY-uoo`, 23.4 min, `all_data.pt`, `csk.en.vtt` auto-captions, `156/162` spans at `min_hand_frac=0.25`):**
+  - `oracle_025` **`none`**: BLEU-4 **`4.39`**, BLEU-1 **`18.55`**, WER **`99.1%`**, Tok-F1 **`21.8%`**, `156/156` unique, **Stream B4 `9.34`** (Stream WER `87.0%`)
+  - `oracle_025` `shuffle`: BLEU-4 `0.47`, WER `146.6%`, Stream B4 `4.76`
+  - `oracle_025` `zero`: BLEU-4 `0.37`, WER `108.3%`, **`13/156`** unique (mode collapse), Stream B4 `0.74`
+  - `pred_025` (blind 10 s `smart_segment`): BLEU-4 `3.83`, Stream B4 `8.35` (Stream WER `85.6%`) — segmentation explains only `+0.56` B4 / `+0.99` Stream B4 of the gap; domain shift, fingerspelling, caption lag, and sparse non-signing segments dominate. See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
 
 ## Why there is still no public reproducible benchmark checked in
 
