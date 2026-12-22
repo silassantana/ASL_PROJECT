@@ -321,6 +321,7 @@ def build_model(checkpoint: dict, device: torch.device) -> ASLSeq2Seq:
             num_heads=int(config["num_heads"]),
             dropout=0.0,  # inference only
             max_len=encoder_max_len,
+            temporal_downsample=int(config.get("temporal_downsample", 1)),
         )
     except Exception as exc:  # invalid architecture in the checkpoint config
         raise InferenceError(

@@ -55,10 +55,14 @@ class TemporalPoseEncoder(nn.Module):
         dropout: float = 0.1,
         conv_kernel: int = 8,
         max_len: int = 8192,
+        temporal_downsample: int = 1,
     ):
         super().__init__()
+        if temporal_downsample not in (1, 4):
+            raise ValueError("temporal_downsample must be 1 or 4")
         self.input_dim = input_dim
         self.hidden_dim = hidden_dim
+        self.temporal_downsample = temporal_downsample
 
         self.input_proj = nn.Linear(input_dim, hidden_dim)
 
@@ -70,6 +74,18 @@ class TemporalPoseEncoder(nn.Module):
             nn.Conv1d(hidden_dim, hidden_dim, kernel_size=1),
             nn.GELU(),
         )
+        if temporal_downsample == 4:
+            # Two stride-2 convolutions map each 4-frame window to one token.
+            # A k=3, stride=2, padding=1 convolution has ceil(L / 2) outputs,
+            # so mixed-length batches keep a well-defined padding mask.
+            self.downsample = nn.Sequential(
+                nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, stride=2, padding=1),
+                nn.GELU(),
+                nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, stride=2, padding=1),
+                nn.GELU(),
+            )
+        else:
+            self.downsample = None
 
         self.register_buffer("pe", self._sinusoidal_pe(max_len, hidden_dim))
 
@@ -113,14 +129,33 @@ class TemporalPoseEncoder(nn.Module):
         h = self.input_proj(x)                       # [B, T, hidden_dim]
         h = h.transpose(1, 2)                        # [B, hidden_dim, T]
         h = self.local_conv(h)
+        if self.downsample is not None:
+            h = self.downsample(h)
         h = h.transpose(1, 2)                        # [B, T, hidden_dim]
-        h = h + self.pe[:, :T, :]
+        h = h + self.pe[:, :h.shape[1], :]
         return h
+
+    def output_padding_mask(self, src_key_padding_mask):
+        """Map an input padding mask to the encoder output length."""
+        if src_key_padding_mask is None or self.temporal_downsample == 1:
+            return src_key_padding_mask
+        lengths = (~src_key_padding_mask.bool()).sum(dim=1)
+        out_lengths = (
+            lengths + self.temporal_downsample - 1
+        ) // self.temporal_downsample
+        out_len = (
+            src_key_padding_mask.shape[1] + self.temporal_downsample - 1
+        ) // self.temporal_downsample
+        positions = torch.arange(out_len, device=src_key_padding_mask.device)
+        return positions.unsqueeze(0) >= out_lengths.unsqueeze(1)
 
     def encode(self, x: torch.Tensor, src_key_padding_mask=None) -> torch.Tensor:
         """Clean encode without masking — used at fine-tune / inference time."""
         h = self._embed(x)
-        return self.encoder(h, src_key_padding_mask=src_key_padding_mask)
+        padding_mask = self.output_padding_mask(src_key_padding_mask)
+        if padding_mask is not None:
+            h = h.masked_fill(padding_mask.unsqueeze(-1), 0.0)
+        return self.encoder(h, src_key_padding_mask=padding_mask)
 
     def forward(self, x: torch.Tensor, frame_mask: torch.Tensor,
                 src_key_padding_mask=None):
@@ -136,6 +171,10 @@ class TemporalPoseEncoder(nn.Module):
             pred:   [B, T, input_dim]  — reconstruction (loss on masked frames)
         """
         B, T, _ = x.shape
+        if self.temporal_downsample != 1:
+            raise RuntimeError(
+                "masked pretraining forward is only supported with temporal_downsample=1"
+            )
         h = self.input_proj(x)                       # [B, T, hidden_dim]
 
         # Replace masked frames with the learnable mask token

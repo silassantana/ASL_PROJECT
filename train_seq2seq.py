@@ -156,15 +156,18 @@ def collate_fn(batch):
 class ASLSeq2Seq(nn.Module):
     def __init__(self, vocab_size: int, input_dim: int = 1629,
                  hidden_dim: int = 256, enc_layers: int = 4, dec_layers: int = 3,
-                 num_heads: int = 8, dropout: float = 0.1, max_len: int = 8192):
+                 num_heads: int = 8, dropout: float = 0.1, max_len: int = 8192,
+                 temporal_downsample: int = 1):
         super().__init__()
         self.hidden_dim = hidden_dim
         self.vocab_size = vocab_size
+        self.temporal_downsample = temporal_downsample
 
         self.encoder = TemporalPoseEncoder(
             input_dim=input_dim, hidden_dim=hidden_dim,
             num_layers=enc_layers, num_heads=num_heads,
             dropout=dropout, max_len=max_len,
+            temporal_downsample=temporal_downsample,
         )
         # Remove the pretraining head — not used in seq2seq
         del self.encoder.mask_head
@@ -190,6 +193,9 @@ class ASLSeq2Seq(nn.Module):
     def encode(self, src, src_key_padding_mask=None):
         return self.encoder.encode(src, src_key_padding_mask=src_key_padding_mask)
 
+    def memory_padding_mask(self, src_key_padding_mask):
+        return self.encoder.output_padding_mask(src_key_padding_mask)
+
     def decode(self, memory, tgt, memory_key_padding_mask=None):
         B, L = tgt.shape
         pos = torch.arange(L, device=tgt.device).unsqueeze(0)
@@ -206,16 +212,20 @@ class ASLSeq2Seq(nn.Module):
 
     def forward(self, src, tgt, src_key_padding_mask=None):
         memory = self.encode(src, src_key_padding_mask)
-        return self.decode(memory, tgt, memory_key_padding_mask=src_key_padding_mask)
+        return self.decode(
+            memory, tgt,
+            memory_key_padding_mask=self.memory_padding_mask(src_key_padding_mask),
+        )
 
     @torch.no_grad()
     def greedy_decode(self, src, src_key_padding_mask=None, max_len: int = 40):
         B = src.size(0)
         memory = self.encode(src, src_key_padding_mask)
+        memory_mask = self.memory_padding_mask(src_key_padding_mask)
         ys = torch.full((B, 1), SOS, dtype=torch.long, device=src.device)
         done = torch.zeros(B, dtype=torch.bool, device=src.device)
         for _ in range(max_len):
-            logits = self.decode(memory, ys, memory_key_padding_mask=src_key_padding_mask)
+            logits = self.decode(memory, ys, memory_key_padding_mask=memory_mask)
             next_tok = logits[:, -1, :].argmax(-1)
             ys = torch.cat([ys, next_tok.unsqueeze(1)], dim=1)
             done |= (next_tok == EOS)
@@ -282,21 +292,31 @@ def measure_cross_attn_entropy(model: ASLSeq2Seq, loader: DataLoader,
             src_pad = src_pad.to(device)
 
             memory = model.encode(src, src_key_padding_mask=src_pad)
+            memory_mask = (
+                model.memory_padding_mask(src_pad)
+                if hasattr(model, "memory_padding_mask")
+                else src_pad
+            )
             dec_in = tgt[:, :-1]
             if dec_in.shape[1] == 0:
                 continue
 
             attn_weights.clear()
-            _ = model.decode(memory, dec_in, memory_key_padding_mask=src_pad)
+            _ = model.decode(memory, dec_in, memory_key_padding_mask=memory_mask)
 
             if attn_weights:
                 w = attn_weights[0]   # [B, tgt_len, src_len]
                 # Entropy per query position
                 w = w.clamp(min=1e-9)
                 ent = -(w * w.log()).sum(-1)   # [B, tgt_len]
-                # Normalise by log(src_len) per sample
+                # Normalise by log(memory length) per sample
+                memory_lengths = (
+                    (~memory_mask).sum(dim=1)
+                    if memory_mask is not None
+                    else src_lens
+                )
                 for b in range(w.shape[0]):
-                    sl = int(src_lens[b].item())
+                    sl = int(memory_lengths[b].item())
                     max_ent = math.log(max(sl, 2))
                     # Only non-padding query positions
                     tl = int(tgt_lens[b].item()) - 1
@@ -409,6 +429,7 @@ def build_model_from_checkpoint(
         num_heads=int(config["num_heads"]),
         dropout=dropout,
         max_len=encoder_max_len,
+        temporal_downsample=int(config.get("temporal_downsample", 1)),
     )
     model.load_state_dict(state, strict=True)
     model.to(device)
@@ -592,6 +613,8 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--warmup-epochs", type=int, default=2)
     parser.add_argument("--dropout",    type=float, default=0.1)
     parser.add_argument("--num-workers", type=int, default=0)
+    parser.add_argument("--temporal-downsample", type=int, choices=(1, 4), default=1,
+                        help="Shrink encoder memory 4x with two stride-2 convolutions")
     parser.add_argument("--amp",        action="store_true")
     parser.add_argument("--resume",     action="store_true")
     parser.add_argument("--seed",       type=int, default=42)
@@ -696,6 +719,7 @@ def main(argv: list[str] | None = None):
         hidden_dim=args.hidden_dim, enc_layers=args.enc_layers,
         dec_layers=args.dec_layers, num_heads=args.num_heads,
         dropout=args.dropout,
+        temporal_downsample=args.temporal_downsample,
     ).to(device)
     if encoder_path is not None:
         load_pretrained_encoder(model, encoder_path)
@@ -735,6 +759,7 @@ def main(argv: list[str] | None = None):
         "input_features": POSE_DIM,
         "max_tgt": args.max_tgt,
         "max_src": args.max_src,
+        "temporal_downsample": args.temporal_downsample,
         "encoder_init": encoder_init,
     }
     data_meta = {
@@ -757,7 +782,9 @@ def main(argv: list[str] | None = None):
         parser.error(f"--resume was set but {ckpt_path} does not exist")
     if args.resume:
         ckpt = load_checkpoint(ckpt_path, device)
-        if ckpt.get("config") != model_config:
+        saved_config = dict(ckpt.get("config", {}))
+        saved_config.setdefault("temporal_downsample", 1)
+        if saved_config != model_config:
             raise SystemExit(
                 "resume checkpoint config does not match current arguments; "
                 "start a new run or restore the original configuration"
