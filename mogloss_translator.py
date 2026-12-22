@@ -215,6 +215,8 @@ def translate_features(
     max_frames: int = DEFAULT_MAX_FRAMES,
     num_beams: int = 4,
     max_new_tokens: int = 64,
+    no_repeat_ngram_size: int = 0,
+    repetition_penalty: float = 1.0,
     ablate_visual: str = "none",
     seed: int = 42,
     use_amp: bool = True,
@@ -231,11 +233,13 @@ def translate_features(
     mt = torch.ones(1, len(arr), dtype=torch.bool, device=dev)
     amp_enabled = use_amp and dev.type == "cuda"
     dtype = torch.bfloat16 if (amp_enabled and torch.cuda.is_bf16_supported()) else torch.float16
+    gen_kwargs = {
+        "num_beams": num_beams,
+        "max_new_tokens": max_new_tokens,
+        "no_repeat_ngram_size": no_repeat_ngram_size,
+        "repetition_penalty": repetition_penalty,
+    }
     if amp_enabled:
         with torch.autocast("cuda", dtype=dtype):
-            return model.generate(
-                xt, mt, tokenizer, num_beams=num_beams, max_new_tokens=max_new_tokens,
-            )[0]
-    return model.generate(
-        xt, mt, tokenizer, num_beams=num_beams, max_new_tokens=max_new_tokens,
-    )[0]
+            return model.generate(xt, mt, tokenizer, **gen_kwargs)[0]
+    return model.generate(xt, mt, tokenizer, **gen_kwargs)[0]

@@ -55,11 +55,62 @@ def _fmt_short_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
 
 
+def _active_hand_mask(scores: np.ndarray, thr: float = DEFAULT_CONF_THRESHOLD) -> np.ndarray:
+    return (scores[:, 91:112].mean(axis=1) > thr) | (scores[:, 112:133].mean(axis=1) > thr)
+
+
 def _active_hand_fraction(scores: np.ndarray, thr: float = DEFAULT_CONF_THRESHOLD) -> float:
     if len(scores) == 0:
         return 0.0
-    hand_visible = (scores[:, 91:112].mean(axis=1) > thr) | (scores[:, 112:133].mean(axis=1) > thr)
-    return float(hand_visible.mean())
+    return float(_active_hand_mask(scores, thr).mean())
+
+
+def smart_segments(
+    scores: np.ndarray,
+    times: np.ndarray,
+    *,
+    thr: float = DEFAULT_CONF_THRESHOLD,
+    min_pause_s: float = 0.5,
+    min_seg_s: float = 2.0,
+    max_seg_s: float = 10.0,
+) -> list[np.ndarray]:
+    """Split timeline into signing segments on hand-absent pauses, capped at ``max_seg_s``."""
+    active = _active_hand_mask(scores, thr)
+    n = len(active)
+    if n == 0:
+        return []
+    segments: list[np.ndarray] = []
+    i = 0
+    while i < n:
+        if not active[i]:
+            i += 1
+            continue
+        seg_start = i
+        last_active = i
+        j = i + 1
+        while j < n:
+            if active[j]:
+                last_active = j
+            pause_dur = times[j] - times[last_active]
+            seg_dur = times[j] - times[seg_start]
+            if pause_dur >= min_pause_s and seg_dur >= min_seg_s:
+                break
+            if seg_dur >= max_seg_s:
+                # Prefer cutting at the most recent brief inactive gap inside [seg_start+min_seg_s, j]
+                cut = j
+                for k in range(j, seg_start, -1):
+                    if not active[k] and (times[k] - times[seg_start]) >= min_seg_s:
+                        cut = k
+                        break
+                last_active = cut
+                j = cut + 1
+                break
+            j += 1
+        idx = np.arange(seg_start, min(n, last_active + 1))
+        if len(idx) >= 6 and (times[idx[-1]] - times[idx[0]]) >= min_seg_s * 0.6:
+            segments.append(idx)
+        i = max(j, last_active + 1)
+    return segments
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,6 +128,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--t5-model", default=DEFAULT_T5_NAME)
     parser.add_argument("--num-beams", type=int, default=4)
     parser.add_argument("--max-new-tokens", type=int, default=64)
+    parser.add_argument("--no-repeat-ngram-size", type=int, default=0,
+                        help="Block repeated n-grams during decoding (e.g. 3)")
+    parser.add_argument("--repetition-penalty", type=float, default=1.0,
+                        help="Penalize repeated tokens during decoding (e.g. 1.2)")
+    parser.add_argument("--smart-segment", action="store_true",
+                        help="Split on hand-absent signing pauses instead of fixed windows")
+    parser.add_argument("--min-pause-s", type=float, default=0.5)
+    parser.add_argument("--min-seg-s", type=float, default=2.0)
+    parser.add_argument("--max-seg-s", type=float, default=10.0)
+    parser.add_argument("--save-features", default="",
+                        help="Optional path to cache extracted RTMPose .npz")
+    parser.add_argument("--features-in", default="",
+                        help="Load pre-extracted RTMPose .npz instead of re-running RTMPose")
     parser.add_argument("--ablate-visual", choices=("none", "zero", "shuffle"), default="none")
     parser.add_argument("--device", default="auto")
     args = parser.parse_args(argv)
@@ -110,83 +174,114 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     model, tokenizer, cfg = load_mogloss_translator(args.checkpoint, device, t5_name=args.t5_model)
-    wholebody = Wholebody(
-        to_openpose=False,
-        mode="lightweight",
-        backend="onnxruntime",
-        device="cuda" if device.type == "cuda" else "cpu",
-    )
+    # Extract or load keypoints for the requested span once
+    if args.features_in:
+        t_pose0 = time.monotonic()
+        with np.load(args.features_in, allow_pickle=False) as d:
+            kpts_arr = np.asarray(d["keypoints"], dtype=np.float32)
+            scores_arr = np.asarray(d["scores"], dtype=np.float32)
+            times_arr = np.asarray(d["times"], dtype=np.float64)
+            feats_all = np.asarray(d["features"], dtype=np.float32) if "features" in d.files else frame_features(kpts_arr, scores_arr)
+        pose_s = time.monotonic() - t_pose0
+        end_s = float(times_arr[-1]) if len(times_arr) else end_s
+        print(f"Loaded {len(feats_all)} cached frames from {args.features_in}", flush=True)
+    else:
+        wholebody = Wholebody(
+            to_openpose=False,
+            mode="lightweight",
+            backend="onnxruntime",
+            device="cuda" if device.type == "cuda" else "cpu",
+        )
+        t_pose0 = time.monotonic()
+        start_frame = max(0, int(args.start_s * src_fps))
+        end_frame = min(total_frames, int(end_s * src_fps))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+        kpts_list: list[np.ndarray] = []
+        scores_list: list[np.ndarray] = []
+        times_list: list[float] = []
+        rel_idx = 0
+        try:
+            for fidx in range(start_frame, end_frame):
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                if rel_idx % frame_stride == 0:
+                    H, W = frame.shape[:2]
+                    raw_kp, raw_sc = wholebody(frame)
+                    kp, sc = select_primary_person(raw_kp, raw_sc)
+                    kpts_list.append(kp / np.array([W, H], dtype=np.float32)[None])
+                    scores_list.append(sc)
+                    times_list.append(fidx / src_fps)
+                rel_idx += 1
+        finally:
+            cap.release()
+        pose_s = time.monotonic() - t_pose0
+        print(f"Extracted {len(kpts_list)} frames (~{eff_fps:.1f} fps) in {pose_s:.1f}s", flush=True)
+        kpts_arr = np.stack(kpts_list, axis=0)
+        scores_arr = np.stack(scores_list, axis=0)
+        feats_all = frame_features(kpts_arr, scores_arr)
+        times_arr = np.asarray(times_list, dtype=np.float64)
+        if args.save_features:
+            sf = Path(args.save_features)
+            sf.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(
+                sf, features=feats_all, keypoints=kpts_arr,
+                scores=scores_arr, times=times_arr,
+            )
+            print(f"Cached RTMPose features to {sf}", flush=True)
 
-    # Extract keypoints for the requested span once
-    t_pose0 = time.monotonic()
-    start_frame = max(0, int(args.start_s * src_fps))
-    end_frame = min(total_frames, int(end_s * src_fps))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
-    kpts_list: list[np.ndarray] = []
-    scores_list: list[np.ndarray] = []
-    times_list: list[float] = []
-    rel_idx = 0
-    try:
-        for fidx in range(start_frame, end_frame):
-            ok, frame = cap.read()
-            if not ok:
-                break
-            if rel_idx % frame_stride == 0:
-                H, W = frame.shape[:2]
-                raw_kp, raw_sc = wholebody(frame)
-                kp, sc = select_primary_person(raw_kp, raw_sc)
-                kpts_list.append(kp / np.array([W, H], dtype=np.float32)[None])
-                scores_list.append(sc)
-                times_list.append(fidx / src_fps)
-            rel_idx += 1
-    finally:
-        cap.release()
-    pose_s = time.monotonic() - t_pose0
-    print(f"Extracted {len(kpts_list)} frames (~{eff_fps:.1f} fps) in {pose_s:.1f}s", flush=True)
-
-    kpts_arr = np.stack(kpts_list, axis=0)
-    scores_arr = np.stack(scores_list, axis=0)
-    feats_all = frame_features(kpts_arr, scores_arr)
-    times_arr = np.asarray(times_list, dtype=np.float64)
+    if args.smart_segment:
+        window_indices = smart_segments(
+            scores_arr, times_arr,
+            min_pause_s=args.min_pause_s, min_seg_s=args.min_seg_s, max_seg_s=args.max_seg_s,
+        )
+        print(f"Smart segmentation produced {len(window_indices)} active signing segments", flush=True)
+    else:
+        window_indices = []
+        ws = args.start_s
+        while ws < end_s - 0.5:
+            we = min(end_s, ws + args.window_s)
+            idx = np.where((times_arr >= ws) & (times_arr < we))[0]
+            if len(idx) >= 6:
+                window_indices.append(idx)
+            ws += stride_s
 
     segments: list[dict] = []
-    win_start = args.start_s
-    while win_start < end_s - 0.5:
-        win_end = min(end_s, win_start + args.window_s)
-        sel = (times_arr >= win_start) & (times_arr < win_end)
-        idx = np.where(sel)[0]
-        if len(idx) >= 6:
-            hand_frac = _active_hand_fraction(scores_arr[idx])
-            if hand_frac < args.min_hand_frac:
-                print(
-                    f"[{_fmt_short_time(win_start)} -> {_fmt_short_time(win_end)}] "
-                    f"(skipped — hands visible {hand_frac*100:.0f}%)",
-                    flush=True,
-                )
-            else:
-                t0 = time.monotonic()
-                text = translate_features(
-                    model, tokenizer, feats_all[idx], device,
-                    max_frames=int(cfg.get("max_len", 1024)),
-                    num_beams=args.num_beams,
-                    max_new_tokens=args.max_new_tokens,
-                    ablate_visual=args.ablate_visual,
-                )
-                dt = time.monotonic() - t0
-                print(
-                    f"[{_fmt_short_time(win_start)} -> {_fmt_short_time(win_end)}] "
-                    f"{text}  ({dt:.2f}s, hands={hand_frac*100:.0f}%)",
-                    flush=True,
-                )
-                segments.append({
-                    "start_s": round(win_start, 2),
-                    "end_s": round(win_end, 2),
-                    "text": text,
-                    "frames": int(len(idx)),
-                    "hand_frac": round(hand_frac, 3),
-                    "infer_s": round(dt, 3),
-                })
-        win_start += stride_s
+    for idx in window_indices:
+        win_start = float(times_arr[idx[0]])
+        win_end = float(times_arr[idx[-1]])
+        hand_frac = _active_hand_fraction(scores_arr[idx])
+        if (not args.smart_segment) and hand_frac < args.min_hand_frac:
+            print(
+                f"[{_fmt_short_time(win_start)} -> {_fmt_short_time(win_end)}] "
+                f"(skipped — hands visible {hand_frac*100:.0f}%)",
+                flush=True,
+            )
+            continue
+        t0 = time.monotonic()
+        text = translate_features(
+            model, tokenizer, feats_all[idx], device,
+            max_frames=int(cfg.get("max_len", 1024)),
+            num_beams=args.num_beams,
+            max_new_tokens=args.max_new_tokens,
+            no_repeat_ngram_size=args.no_repeat_ngram_size,
+            repetition_penalty=args.repetition_penalty,
+            ablate_visual=args.ablate_visual,
+        )
+        dt = time.monotonic() - t0
+        print(
+            f"[{_fmt_short_time(win_start)} -> {_fmt_short_time(win_end)}] "
+            f"{text}  ({dt:.2f}s, hands={hand_frac*100:.0f}%)",
+            flush=True,
+        )
+        segments.append({
+            "start_s": round(win_start, 2),
+            "end_s": round(win_end, 2),
+            "text": text,
+            "frames": int(len(idx)),
+            "hand_frac": round(hand_frac, 3),
+            "infer_s": round(dt, 3),
+        })
 
     prefix = Path(args.output_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
