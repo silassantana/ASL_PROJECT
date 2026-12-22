@@ -117,14 +117,75 @@ hallucinations dominated. Invest in confidence/abstention and boundary refinemen
 
 ---
 
-## 5. Immediate action checklist (before writing training code)
+## 5. Live YouTube-ASL Audit Results (2026-12-22)
 
-1. Run a metadata-only license/availability audit over `youtube_asl_video_ids.txt`
-   (using YouTube Data API v3 or public metadata, respecting ToS/quotas) to count
-   how many of the `11,096` IDs are currently live **and** `Creative Commons Attribution`.
-2. Measure the gap between that `CC BY` subset and our scale target (~`500–1,000+`
-   hours); if small, prioritize **direct licensed Deaf-community data partnerships**.
-3. Build and lock the channel/signer-disjoint split (`train` / `val` / `test`)
-   with an automated leakage check before kicking off Stage 1 MMM pretraining.
-4. Confirm counsel sign-off on `RTMPose` (`cocktail14`) and `CC BY` attribution
-   obligations before shipping any commercial weights or service.
+> **Commercial status lock:** **No usable commercial corpus exists yet.** Do
+> **not** start commercial training until direct written licenses, verified
+> caption provenance, and a locked signer-disjoint split are secured.
+
+Ran `scripts/audit_youtube_asl_licenses.py` (`050bf58`) over all **`11,096`**
+unique IDs in `youtube_asl_video_ids.txt` via the official YouTube Data API v3
+(`~222` quota units). The full manifest and channel-level outreach shortlist are
+kept **strictly off GitHub** (backed up locally on Windows, `arch-lan`, and
+`gdrive:ASL_PROJECT_Colab/youtube_asl_audit/`).
+
+- **Manifest SHA-256:** `c415ff3e09fec05d89253ea45ad6832a5efdc6001b7f6e00d38539adc05149c8`
+
+### Aggregate pool breakdown (`11,096` IDs)
+
+| Pool | Videos | Channels | Hours | % of live non-kids hours |
+|---|---:|---:|---:|---:|
+| **`cc_candidate`** (`creativeCommon`, public, non-kids, non-age-restricted) | **`87`** | **`23`** | **`25.2 h`** | **`2.9%`** |
+| **`research_only`** (Standard YouTube License) | **`9,312`** | **`2,041`** | **`840.8 h`** | **`97.1%`** |
+| **`excluded`** | **`1,697`** | `389` | **`82.5 h`** | — |
+
+Exclusion / classification reasons: `standard_youtube_license=9,312`,
+`made_for_kids=1,082`, `missing_or_unavailable=485`, `privacy_unlisted=125`,
+`public_cc_by_needs_legal_review=87`, `age_restricted=5` (`0` of the 87
+`cc_candidate` videos are region-restricted; all 87 carry an unverified
+`yt_caption_flag`).
+
+Key findings:
+- **Unviable for scraping:** `76%` of the `25.2 h` `cc_candidate` pool
+  (**`19.2 h`** across `18` videos) comes from a single channel; the remaining
+  `22` channels total only **`6.0 h`**. The draft `cc_candidate` split
+  (`test=2` clusters / `0.1 h`, `val=2` clusters / `19.2 h`) is **unusable** and
+  must not be reused.
+- **Strong concentration for direct licensing** inside the `840.8 h`
+  `research_only` pool:
+
+| Top `N` standard-license channels | Videos | Hours | % of `840.8 h` |
+|---|---:|---:|---:|
+| Top `10` channels | `2,559` | **`360.2 h`** | **`42.8%`** |
+| Top `25` channels | `3,345` | **`428.1 h`** | **`50.9%`** |
+| Top `50` channels | `4,158` | **`488.1 h`** | **`58.1%`** |
+| Top `100` channels | `4,947` | **`562.4 h`** | **`66.9%`** |
+| Top `200` channels | `5,701` | **`641.1 h`** | **`76.2%`** |
+
+### Strategic pivot
+
+1. **Direct creator / Deaf-community licensing (primary commercial path):**
+   Use the off-repo top-50 outreach shortlist (`outreach_top50.csv`/`.md`) to
+   prioritize Deaf-led and institutional channels. Before contacting or signing,
+   have a human verify who actually owns the **videos**, **signer/performer
+   rights**, **captions**, and any **background music** (not just the uploader
+   account), and include clear attribution + opt-out terms.
+2. **Parallel R&D track (research-only):** Build and validate our clean MIT
+   `207`-d RTMPose 2-stage training pipeline (`MMM` → `joint` → `T5-base`)
+   strictly for research development. Keep How2Sign / MoGloss / YouTube-ASL
+   research weights and precomputed features walled off from commercial builds.
+3. **Supplementary sources:** Treat US federal public-domain ASL videos as a
+   small add-on only (verifying contractor/interpreter/performer rights per
+   agency), and consider commissioned recordings for target vertical domains and
+   **G3** Deaf-signer evaluation.
+
+## 6. Immediate action checklist (before commercial training)
+
+1. Vet the off-repo top-50 `research_only` outreach shortlist (confirm ASL
+   content, Deaf-led/institutional status, signer/caption/music ownership).
+2. Secure written commercial licenses (with attribution + opt-out rights) for
+   enough diverse signers/channels to clear scale and minimum-cluster targets.
+3. Lock the signer-disjoint split (`train` / `val` / `test`, `≥ 20` test
+   clusters, stratified, SHA-256 pinned) with an automated leakage test.
+4. Confirm counsel sign-off on `RTMPose` (`cocktail14`), `CC BY` attribution
+   obligations, and final chain of title before shipping any commercial weights.
