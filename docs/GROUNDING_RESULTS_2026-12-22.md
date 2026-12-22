@@ -74,5 +74,35 @@ Word-count audit of the 165 test captions (`2,624` total tokens, `721` unique) a
 
 ## Artifacts (kept off GitHub)
 
-- Local Windows: `D:\asl_checkpoints\how2sign_ground_v1\` (`ground_v1_artifacts.tar`, `pose2t5_v1_best.pt`)
+- Local Windows: `D:\asl_checkpoints\how2sign_ground_v1\` (`ground_v1_artifacts.tar` 66 MB, `pose2t5_v1_best.pt` 318 MB)
 - Google Drive: `gdrive:ASL_PROJECT_Colab/how2sign_ground_v1/`
+
+## Live external baseline comparison (2026-12-22, same 3 raw How2Sign test MP4s)
+
+After literature survey (see `arXiv:2611.25333` MoGloss, `arXiv:2501.15187` Uni-Sign, `arXiv:2607.09611` real-time SHuBERT-ByT5), we ran published pose-only checkpoints live on the same 3 raw test clips from `D:\how-to-sign\raw_videos` with `real` / `shuffle` / `zero` controls.
+
+*License note:* Released weights in `ZechengLi19/Uni-Sign` and `HenryH101/MoGloss` are **`cc-by-nc-4.0` (non-commercial research only)**. `hongrui16/MoGloss` code is **MIT**.
+
+### Published full-split scores (re-scored with `asl_metrics.py` where outputs are published)
+
+- `Uni-Sign` pose-only How2Sign test (`n=2,349`): BLEU-4 **`14.94`**, BLEU-1 **`37.78`**, WER **`82.45%`**
+- `Uni-Sign` pose-only OpenASL test (`n=976`): BLEU-4 **`22.90`**, BLEU-1 **`47.77`**, WER **`72.92%`**
+- `MoGloss` paper Table (Setting A, 785h YouTube-ASL pretrain + fine-tune, pose-only, `sacreBLEU`): How2Sign **`9.79`**, ASL STEM **`22.00`**, OpenASL **`27.84`** (beats Uni-Sign pose+RGB `22.36`).
+
+### Live clip outputs (`clip_1.mp4` and `clip_2.mp4`)
+
+- `clip_1.mp4` ref: *"Buenos Dias, I'm Bobby Larew, you didn't know I spoke Spanish, did you?"*
+  - `MoGloss all_data` (real, 1.75s): *"Hello, I'm Brondias and I'm Bobby Lawrence and if you don't know me, do you know that I speak Spanish?"*
+  - `MoGloss all_data` (shuffle, 3.24s): *"Hi, I'm Jethro Wooddall and I'm here to talk to you about Yvette from Sesame Street..."*
+  - `MoGloss all_data` (zero, 1.08s): *"I'm going to show you a few examples of what you can do."*
+  - `MoGloss youtube_asl_only` (0-shot H2S, real, 0.77s): *"Hello, my name is Brodissia Coylew. Do you know that I speak Spanish?"*
+  - `Uni-Sign` (real, 1.30s): *"My name is Brandon Daniels and I'm a Bobby Larew and I'm going to talk to you about Spanish."*
+- `clip_2.mp4` ref: *"In this clip we're talking about footwork, we're going to be covering the moving forward aspect of it."*
+  - `MoGloss all_data` (real, 1.59s): *"In this clip, we're going to talk about the footwork, and we're going to cover the movement of the footwork."*
+  - `MoGloss all_data` (shuffle, 3.12s): *"We're going to start with the koala..."*
+  - `MoGloss youtube_asl_only` (0-shot H2S, real, 0.77s): *"This video will talk about the footwork as a whole, and the movement of the foot,"*
+  - `Uni-Sign` (real, 0.87s): *"In this clip we're going to talk about the footwork, the entire motion of the board."*
+
+### Engineering decision
+
+`ASL_PROJECT` now ships the compact **`207`-dim RTMPose format** (`rtmpose_features.py`), a standalone MoGloss-compatible **`MotionEncoder -> Linear -> T5-base` loader** (`mogloss_translator.py`), a video CLI (`scripts/translate_video.py`), and a live webcam demo (`scripts/live_translator_demo.py`). Next commercial step: train this clean MIT architecture on commercial-clean data (e.g. YouTube-ASL / licensed Deaf-community datasets) and verify with Deaf signers.

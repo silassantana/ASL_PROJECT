@@ -45,6 +45,14 @@ mediapipe = [
     "numpy<2",
     "opencv-python>=4.8",
 ]
+rtmpose = [
+    "rtmlib>=0.0.13",
+    "onnxruntime>=1.17",
+    "opencv-python>=4.8",
+    "transformers>=4.41",
+    "sentencepiece>=0.2",
+    "huggingface_hub>=0.24",
+]
 # Seq2seq / T5 training and diagnostics.
 train = [
     "transformers>=4.41",
@@ -73,6 +81,8 @@ py-modules = [
     "asl_metrics",
     "how2sign_data",
     "pose_features",
+    "rtmpose_features",
+    "mogloss_translator",
     "train_temporal_encoder",
     "train_contrastive",
     "train_pose2t5",
