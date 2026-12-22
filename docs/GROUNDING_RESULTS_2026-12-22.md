@@ -175,3 +175,33 @@ Artifacts (kept off GitHub):
 - Windows: `D:\asl_data\samples\h2s_val_5\eval_out\` (`report.md`, `summary.json`), `h2s_val_results.tar`
 - `arch-lan`: `/home/silass/asl_data/samples/h2s_val_results.tar`
 - Google Drive: `gdrive:ASL_PROJECT_Colab/samples/h2s_val_5/h2s_val_results.tar`
+
+## Full official How2Sign `test` split (`n = 2,342`, `all_data.pt`)
+
+Evaluated `HenryH101/MoGloss` **`all_data.pt`** (`cc-by-nc-4.0`, Setting B, research only) on all **`2,342 / 2,342`** official test clips from `splits/setting_b/test_how2sign.txt` using MoGloss's pre-extracted RTMPose 2D keypoint shards (`keypoints/rtmpose_2d/how2sign/how2sign-0000{0..4}.tar`, converted via `rtmpose_features.frame_features`). Batched beam-4 (`max_new_tokens=64`, no repetition penalty, `bfloat16` autocast) on Colab T4 (`938.8 s`, cost **`0.41`** compute units; **`194.93`** remaining).
+
+- **Leakage self-audit:** **`0/2,342`** overlap against `splits/setting_b/train.txt`, `joint_train.txt`, `translation_train.txt`, and `val_600.txt`.
+
+| Ablation | n | Norm BLEU-4 | Norm BLEU-1 | WER | SacreBLEU-13a B4 | SacreBLEU-13a B1 | LenR | Unique | Time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`none` (real)** | **`2,342`** | **`11.16`** | **`30.40`** | **`96.64%`** | **`10.38`** | **`32.67`** | **`1.04`** | **`2,254`** | 302 s |
+| `shuffle` | `2,342` | 1.11 | 8.11 | 159.81% | 1.04 | 9.87 | 1.62 | 2,229 | 351 s |
+| `zero` | `2,342` | 0.90 | 12.66 | 100.72% | 0.89 | 16.55 | 0.79 | **24** | 197 s |
+
+### Per-video BLEU-4 distribution (`138` test videos with `n ≥ 5` clips)
+
+- Min: **`0.25`** (`g0yUlOaqL6k`, `n=16` — terrarium maintenance; misses rare terms and hallucinates *"travel bag, a dunk and a tie"*, *"water resistant batteries"*)
+- P25: **`3.79`** (`g1z6HOJ0yRw`, `n=13`)
+- Median: **`7.52`** (`Fzj3jz2Imf0`, `n=6`)
+- P75: **`14.17`** (`fzXsxNFczRA`, `n=5`)
+- Max: **`53.95`** (`fzNnTgHa1lM`, `n=6` — violin double-stops; *"working in the third we're going to G and D and again, you'll see here that your first chord is really acting as an anchor..."*)
+
+Key takeaways:
+- Our standalone MIT `MoGlossTranslator` loader reproduces/exceeds the MoGloss paper's Setting A reference (`sacreBLEU-13a = 10.38` for Setting B `all_data.pt` vs paper's `9.79` for Setting A).
+- Strong temporal grounding holds across the full official split: `none` beats `shuffle` by **`10.1×`** (`11.16` vs `1.11`) and `zero` by **`12.4×`** (`11.16` vs `0.90`), with **`2,254/2,342`** (`96.2%`) unique outputs vs **`24/2,342`** (`1.0%`) mode collapse when blanked.
+- **Reality check:** The earlier 5-video `val` sample (`17.75`) sat above **P75** of the full test distribution (`median = 7.52`), and overall `WER = 96.64%` confirms **general reliability is still far from production** — especially on rare/domain-specific vocabulary.
+
+Artifacts (kept off GitHub):
+- Windows: `D:\asl_data\samples\h2s_test_full\eval_out\` (`report.md`, `summary.json`, `predictions_{none,zero,shuffle}.jsonl`), `h2s_test_full_results.tar`
+- `arch-lan`: `/home/silass/asl_data/samples/h2s_test_full_results.tar`
+- Google Drive: `gdrive:ASL_PROJECT_Colab/samples/h2s_test_full/h2s_test_full_results.tar`

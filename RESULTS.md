@@ -69,6 +69,11 @@ is CC BY-NC 4.0 research-only). However, we now have:
   - `shuffle`: BLEU-4 `1.98`, WER `149.8%`, Stream B4 `4.30`
   - `zero`: BLEU-4 `0.86`, WER `99.3%`, **`15/63`** unique, Stream B4 `1.07`
   - Per-video `none` BLEU-4 spanned `6.17` (posture) to **`29.47`** (tennis, `WER 53.3%`). See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+- **Full official How2Sign `test` split (`all_data.pt`, `2,342/2,342` clips, `0/2,342` leakage across all Setting B splits):**
+  - **`none`**: norm BLEU-4 **`11.16`** (B1 `30.40`, WER `96.64%`), **`sacreBLEU-13a` `10.38`** (vs paper's `9.79` Setting A), `2,254/2,342` unique
+  - `shuffle`: norm BLEU-4 `1.11` (WER `159.81%`, `13a` `1.04`)
+  - `zero`: norm BLEU-4 `0.90` (WER `100.72%`, `13a` `0.89`, **`24/2,342`** unique mode collapse)
+  - Per-video spread (`138` videos, `n ≥ 5`): min `0.25`, P25 `3.79`, median **`7.52`**, P75 `14.17`, max `53.95` (the 5-video `val` sample at `17.75` sat above P75; `WER = 96.64%` confirms uneven real-world reliability). See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
 
 ## Why there is still no public reproducible benchmark checked in
 
