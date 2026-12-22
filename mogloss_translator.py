@@ -79,6 +79,8 @@ class MoGlossTranslator(nn.Module):
         from transformers import T5Config, T5ForConditionalGeneration
 
         self.enc = MotionEncoder(din=din, d=d, layers=layers, heads=heads, max_len=max_len)
+        self.register_buffer("mu", torch.zeros(din, dtype=torch.float32))
+        self.register_buffer("sd", torch.ones(din, dtype=torch.float32))
         if t5_config is not None:
             self.t5 = T5ForConditionalGeneration(t5_config)
         else:
@@ -86,7 +88,8 @@ class MoGlossTranslator(nn.Module):
         self.proj = nn.Linear(d, int(self.t5.config.d_model))
 
     def _encode_to_t5(self, x: torch.Tensor, mask: torch.Tensor):
-        h = self.proj(self.enc.encode(x, mask))
+        normed = (x - self.mu) / self.sd
+        h = self.proj(self.enc.encode(normed, mask))
         return self.t5.encoder(
             inputs_embeds=h,
             attention_mask=mask.long(),
