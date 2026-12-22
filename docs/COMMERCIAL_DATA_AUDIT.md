@@ -52,8 +52,12 @@ in commercial training, an automated metadata audit must record and verify:
 5. **Audit manifest format** (stored off-repo, hash-pinned in git):
    - One JSONL row per audited video: `video_id`, `channel_id`, `license`,
      `status`, `duration_s`, `language`, `has_human_captions`, `audited_at_utc`,
-     `pool` (`commercial_eligible` | `research_only` | `excluded`), `reason`.
+     `pool` (`cc_candidate` | `research_only` | `excluded`), `reason`,
+     `made_for_kids`, `age_restricted`, `region_restricted`,
+     `yt_caption_flag`, `caption_provenance`.
    - Record the SHA-256 hash of the frozen manifest in this repo before training.
+   - Note: `cc_candidate` is a **first-pass triage pool** (public, non-kids,
+     non-age-restricted, `creativeCommon`), not final chain-of-title clearance.
 
 *(Note: Never bypass YouTube anti-bot checks or download restricted videos. Only
 audit publicly accessible metadata using authorized API/client access.)*
