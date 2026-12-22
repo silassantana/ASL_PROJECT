@@ -1,21 +1,66 @@
 # Results
 
-> **Scope:** this page covers the MediaPipe landmark → text pipeline. A separate
-> MoGloss/How2Sign name-selection research pilot is described in
-> [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md). Its numbers are not
-> a benchmark and are not part of the claims below.
+> **Scope:** covers both the in-repo training experiments (How2Sign 70- and
+> 270-video subsets) and the live external pose-only comparisons (`Uni-Sign`,
+> `MoGloss`). Full 2026-12-22 experiment logs and raw clip transcripts are in
+> [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+> The separate MoGloss/How2Sign name-selection pilot is shelved after a null
+> corrected seed-0 retrain; see [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md).
 
-## No reproducible benchmark yet.
+## Current verified findings (2026-12-22)
 
-This is deliberate, not modesty. There is currently **no trained
-landmark → text model and no benchmark number that a stranger can reproduce
-from this repository**. The only reproducible number today is the CPU smoke
-test below, which is a plumbing check on synthetic data — not a translation
-result.
+There is **still no commercial-clean, production-ready translator trained
+inside this repo**, and no public benchmark artifact checked into git (How2Sign
+is CC BY-NC 4.0 research-only). However, we now have:
 
-A reviewer should treat every other number in this repository as historical.
+1. **Controlled in-repo grounding breakthrough (270 How2Sign videos: `3,001` train / `82` val / `165` test):**
+   - Plain word-level seq2seq baselines were **input-blind** (`zero` beat `real`).
+   - Switching to canonical `1,408`-d features (`pose_features.py`) + multi-positive
+     InfoNCE (`train_contrastive.py`) + Flan-T5-small (`train_pose2t5.py`) broke
+     input-blindness on **both retrieval and generation**, with `real > shuffle > zero`.
+   - Data coverage caps absolute BLEU on 240 train videos: `10.9%` of test tokens
+     never occur in train and `26.4%` occur `≤ 10×`.
+2. **Working local research translator (`207`-d RTMPose + `MoGlossTranslator`):**
+   - Third-party `HenryH101/MoGloss` weights (`cc-by-nc-4.0`, research only) run
+     locally on Windows CPU and Colab T4 with strong temporal grounding
+     (`real > shuffle > zero`) and sub-second GPU inference.
 
-## Why there is no benchmark
+### In-repo How2Sign experiments (same `165`-clip held-out test set)
+
+| Run | Best val ep | Test Real BLEU-4 | Test Shuffle | Test Zero | Notes |
+|---|---:|---:|---:|---:|---|
+| 70-video word baseline (`255` train) | 6 | 0.13 | — | 0.13 | Input-blind pipeline floor |
+| 270-video word baseline, no down | 3 | 1.30 | 1.06 | **1.45** | Input-blind (`zero > real`) |
+| 270-video word baseline, 4× down | 2 | 1.31 | 1.30 | **1.59** | Input-blind (`zero > real`) |
+| **`pose2t5_v1` (canon + InfoNCE + Flan-T5-small, beam-4 anti-loop)** | **14** | **1.62** | **1.49** | **1.39** | **First grounded run (`real > shuffle > zero`); `147/165` unique vs `28` zero** |
+
+### Contrastive Sign↔Text retrieval (`165`-clip test; chance: `R@1=0.6%`, `R@5=3.0%`, `R@10=6.1%`, `MedR=83`)
+
+| Run | Input | s2t R@1 | s2t R@5 | s2t R@10 | MedR | MRR | Cosine gap |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `con_raw_v1` (ep 10) | Real | 2.4% | 7.9% | 12.7% | 55 | 0.0689 | +0.049 |
+| `con_raw_v1` (ep 10) | Zero | 0.6% | 3.6% | 5.5% | 73 | 0.0371 | +0.010 |
+| `con_canon_v1_fast` (ep 11) | **Real** | **3.0%** | **9.1%** | 12.7% | **50** | **0.0702** | **+0.054** |
+| `con_canon_v1_fast` (ep 11) | Shuffle | 1.8% | 6.1% | 11.5% | 55 | 0.0559 | +0.045 |
+| `con_canon_v1_fast` (ep 11) | Zero | 1.8% | 4.8% | 7.3% | 80 | 0.0482 | +0.001 |
+| `con_canon_mpm_v1` (ep 9) | Real | 1.8% | 6.7% | **15.2%** | 54 | 0.0627 | **+0.054** |
+| `con_canon_mpm_v1` (ep 9) | Zero | 0.0% | 2.4% | 7.9% | 84 | 0.0320 | 0.000 |
+
+### Controls establishing architecture capability
+
+- **32-clip overfit control:** Real BLEU-4 `100.00` (WER `0.00%`) vs zero `13.00` (WER `94.87%`). Single-clip shuffle kept `98.57` (shortcut-vulnerable because it preserves the frame-vector multiset; do not use as a temporal gate).
+- **Order-swap control (`[A,B]→capA capB` vs `[B,A]→capB capA`):** Real exact normalized order accuracy **`32/32`** vs shuffle `18/32` vs zero `6/32`, proving `TemporalPoseEncoder` + decoder can represent temporal order.
+
+### External pose-only reference scores (`cc-by-nc-4.0`, research only)
+
+- **`Uni-Sign` pose-only** (re-scored with `asl_metrics.py` from published outputs):
+  - How2Sign test (`n=2,349`): **BLEU-4 `14.94`**, BLEU-1 `37.78`, WER `82.45%`
+  - OpenASL test (`n=976`): **BLEU-4 `22.90`**, BLEU-1 `47.77`, WER `72.92%`
+- **`MoGloss` (`arXiv:2611.25333`, paper Table, Setting A, `sacreBLEU`, pose-only):**
+  - How2Sign **`9.79`**, ASL STEM **`22.00`**, OpenASL **`27.84`** (beats Uni-Sign pose+RGB `22.36`).
+- Live side-by-side tests on 3 raw How2Sign test MP4s (and a full 23.4-minute in-the-wild ASL walkthrough via `scripts/translate_long_video.py`, purely from visual keypoints) confirmed strong `real > shuffle > zero` grounding. See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+
+## Why there is still no public reproducible benchmark checked in
 
 - **No data is included.** YouTube-ASL has to be re-scraped from YouTube (hours
   to days, rate-limited, some videos gone); How2Sign requires accepting its

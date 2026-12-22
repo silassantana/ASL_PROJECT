@@ -13,26 +13,40 @@ the pipeline uses landmark trajectories rather than image embeddings. Real-time
 or mobile operation would be nice later; the first goal is a reproducible
 landmark → English model.
 
-**There is no retained trained translator, no reproducible benchmark, and no
-working webcam translator yet.** What exists is a real data pipeline, a
-seq2seq baseline with evaluation and checkpointing, an experimental inference
-path, and an honest record of what failed. See [RESULTS.md](RESULTS.md).
+**Current state (2026-12-22):** two tracks are working in this repo:
+1. **Research translator (ready locally today, `cc-by-nc-4.0` weights):** compact
+   `207`-dim RTMPose whole-body keypoints (`rtmpose_features.py`) feeding a
+   standalone MIT `MoGlossTranslator` (`MotionEncoder → Linear → T5-base`) with
+   video CLI, chunked long-video `.srt`/`.txt`/`.json` output, and webcam demo.
+   Verified live on raw How2Sign test clips (`real > shuffle > zero`) and on a
+   real 23.4-minute in-the-wild ASL YouTube walkthrough (100% from visual
+   keypoints — no audio or subtitles). Released third-party weights in
+   `HenryH101/MoGloss` are non-commercial (`cc-by-nc-4.0`); this is a research
+   prototype, **not** a medical/legal interpreter.
+2. **In-repo How2Sign training pipeline (grounded, data-limited):** canonical
+   `1,408`-dim features (`pose_features.py`) + multi-positive Sign↔Text
+   contrastive alignment (`train_contrastive.py`) + `pose2t5` (`train_pose2t5.py`)
+   broke input-blindness on the 270-video subset (`real 1.62 > shuffle 1.49 >
+   zero 1.39` BLEU-4), while earlier word-level seq2seq baselines stayed
+   input-blind. See [RESULTS.md](RESULTS.md) and
+   [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
 
 ## Current status
 
 | Component | State | Notes |
 |---|---|---|
-| How2Sign pose extraction (`extract_how2sign_poses.py`) | Working | Exact time-grid sampling from the official How2Sign video layout; atomic per-video caches |
-| How2Sign official-split H5 (`build_how2sign_h5.py`) | Working | Preserves the official train/val/test split; train-only normalization statistics |
-| YouTube-ASL extraction (`scrape_youtube_asl.py`) | Working | Timestamp-sampled pose + caption caches; old stride-based caches must be re-extracted |
-| YouTube-ASL H5 builders (`build_youtube_asl_h5.py`, `build_segment_h5.py`) | Working | Video-level train/val split only — signer identity is not stored, so this is not signer-held-out |
-| Masked-pose pretraining (`train_temporal_encoder.py`) | Working | Self-supervised encoder pretraining; `train_seq2seq.py` can initialize from its weights with `--pretrained-encoder` (optionally `--freeze-encoder`) |
-| Seq2seq baseline (`train_seq2seq.py`) | Working baseline | Landmark → English; validation BLEU-4/WER, `metrics.json`, resumable checkpoints. No retained trained model |
-| Evaluation (`scripts/evaluate_seq2seq.py`) | Working | SacreBLEU BLEU-4/BLEU-1 and jiwer WER; checkpoint normalization; visual ablations |
-| Smoke test (`scripts/smoke_train.py`) | Working | CPU-only synthetic run; proves the train/decode path, not translation quality |
-| Inference / webcam (`scripts/infer_landmarks.py`, `scripts/webcam_demo.py`) | Experimental | No real checkpoint behind them |
-| MoGloss/How2Sign name-selection pilot | Separate research note | Corrected seed-0 retrain is paused at step 205; see [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
-| Reproducible benchmark | None yet | See [RESULTS.md](RESULTS.md) and [ROADMAP.md](ROADMAP.md) |
+| RTMPose `207`-d features (`rtmpose_features.py`) | Working | 69 COCO-WholeBody pts × `(x, y, conf)` matching Uni-Sign / MoGloss; translation/scale invariant |
+| MoGloss-compatible translator (`mogloss_translator.py`) | Working | Standalone MIT `MotionEncoder → Linear → T5-base` loader with `mu`/`sd` buffers; lazy `transformers` import |
+| Video / long-video / webcam CLIs (`scripts/translate_video.py`, `scripts/translate_long_video.py`, `scripts/live_translator_demo.py`) | Working (research) | Single-clip translation, pause-segmented `.srt`/`.txt`/`.json`, anti-repetition decoding, `--ablate-visual none\|zero\|shuffle` |
+| Canonical MediaPipe features (`pose_features.py`) | Working | `1,408`-d shoulder-centered, hand-shape, dropout-spike-free features (drops 351 dead padding dims) |
+| Contrastive Sign↔Text grounding (`train_contrastive.py`) | Working | Multi-positive InfoNCE vs frozen `all-MiniLM-L6-v2` + `real`/`zero`/`shuffle` retrieval eval |
+| Pose → Flan-T5 (`train_pose2t5.py`) | Working | Pretrained `TemporalPoseEncoder` → MLP adapter → `flan-t5-small` + aux InfoNCE |
+| How2Sign pose extraction (`extract_how2sign_poses.py`) | Working | Exact time-grid sampling; `--video-names-file` handles hyphen-leading names |
+| How2Sign official-split H5 (`build_how2sign_h5.py`) | Working | Preserves official train/val/test split; mojibake repair via `how2sign_data.clean_text()` |
+| Masked-pose pretraining (`train_temporal_encoder.py`) | Working | Supports both video-level (`poses`) and segment (`segments`) H5s; `conv_kernel=8` aligned with seq2seq |
+| Seq2seq baseline (`train_seq2seq.py`) | Negative floor | Word-level baseline; input-blind on 70- and 270-video How2Sign subsets |
+| MoGloss/How2Sign name-selection pilot | Shelved (null) | Corrected seed-0 v2 retrain completed and was null; see [docs/MOGLOSS_NAME_PILOT.md](docs/MOGLOSS_NAME_PILOT.md) |
+| Commercial-clean trained weights | Not yet | Requires training the MIT pipeline strictly on commercial-permissible data + Deaf-signer eval |
 
 The December 2026 cleanup removed the failed CLIP/I3D/gloss pipelines and the
 derived gloss dictionary from the tree. Their post-mortem remains in
@@ -93,7 +107,32 @@ make smoke
 a minute. It checks plumbing on synthetic poses; its numbers are not a
 translation result.
 
-### Current data path: How2Sign
+### Quickstart: Translate a video locally (research demo, `cc-by-nc-4.0` weights)
+
+```bash
+pip install -e ".[rtmpose]"
+
+# Single clip (auto-downloads research-only HenryH101/MoGloss all_data.pt)
+python scripts/translate_video.py \
+  --video path/to/signing.mp4 \
+  --auto-download all_data \
+  --cache-dir checkpoints/mogloss
+
+# Long video -> pause-segmented .srt / .txt / .json with anti-repetition
+python scripts/translate_long_video.py \
+  --video path/to/long_video.mp4 \
+  --checkpoint checkpoints/mogloss/weights/mogloss/setting_b/translation/mmm_joint/all_data.pt \
+  --smart-segment --no-repeat-ngram-size 3 --repetition-penalty 1.2 \
+  --output-prefix outputs/transcript
+
+# Live webcam demo (SPACE = record/translate, z = zero-input sanity check)
+python scripts/live_translator_demo.py \
+  --checkpoint checkpoints/mogloss/weights/mogloss/setting_b/translation/mmm_joint/all_data.pt
+```
+
+All outputs are experimental research results — verify accuracy with Deaf signers and do not use for medical/legal interpreting.
+
+### Current data path: How2Sign (in-repo training)
 
 The primary reproducible path uses the official How2Sign split. The data
 directory must contain the official `how2sign_realigned_{train,val,test}.csv`
@@ -168,17 +207,21 @@ meaningless. No trained translator is included.
 
 | Path | What it is |
 |---|---|
-| `extract_how2sign_poses.py`, `how2sign_data.py` | How2Sign video → per-video time-grid landmark cache |
+| `rtmpose_features.py`, `mogloss_translator.py` | Compact `207`-d RTMPose format + standalone MIT `MotionEncoder → Linear → T5-base` loader |
+| `pose_features.py` | Canonical `1,408`-d MediaPipe features (shoulder-centered, hand-shape, dropout-safe motion) |
+| `train_contrastive.py`, `train_pose2t5.py` | Multi-positive Sign↔Text InfoNCE grounding + Pose → Flan-T5 trainer |
+| `extract_how2sign_poses.py`, `how2sign_data.py` | How2Sign video → per-video time-grid landmark cache (with `--video-names-file` and mojibake repair) |
 | `build_how2sign_h5.py` | Official-split segment H5 with train-only stats |
 | `scrape_youtube_asl.py` | YouTube-ASL video → per-video `.npz` pose trajectory + caption + segments |
 | `build_youtube_asl_h5.py`, `build_segment_h5.py` | YouTube-ASL video-level and segment H5 builders |
-| `train_temporal_encoder.py` | Temporal convolution encoder + masked-pose pretraining (`TemporalPoseEncoder`, `BucketBatchSampler`) |
+| `train_temporal_encoder.py` | Temporal convolution encoder + masked-pose pretraining (`poses` and `segments` H5s) |
 | `train_seq2seq.py`, `asl_metrics.py` | Landmark → English baseline, evaluation metrics and checkpoint contract |
-| `scripts/` | CPU smoke test, inference CLI, evaluator, experimental webcam demo |
+| `scripts/` | Video/long-video/webcam translators, evaluator, order-swap control, CPU smoke test |
 | `modal_baseline.py` | Optional Modal launcher for the baseline (requires explicit compute budget) |
-| `tests/`, `.github/workflows/ci.yml` | CPU tests and CI |
+| `tests/`, `.github/workflows/ci.yml` | CPU tests (88 passing) and CI |
+| `docs/GROUNDING_RESULTS_2026-12-22.md` | 270-video contrastive & `pose2t5` grounding results + live Uni-Sign / MoGloss comparison |
 | `docs/FAILED_APPROACHES.md` | What failed before the revival and why |
-| `docs/MOGLOSS_NAME_PILOT.md` | Separate MoGloss/How2Sign name-selection research note |
+| `docs/MOGLOSS_NAME_PILOT.md` | Shelved MoGloss/How2Sign name-selection pilot (null corrected v2 retrain) |
 
 The removed legacy scripts are in git history, not in the active tree.
 

@@ -1,6 +1,10 @@
 # MoGloss/How2Sign name-selection pilot
 
-**Status (2026-12-17): active research; corrected retraining incomplete.**
+**Status (2026-12-22): shelved after null corrected seed-0 v2 retrain.**
+
+*(Note: this pilot tested a specific proper-name clip-selection heuristic on
+How2Sign; it is separate from adopting the published MoGloss `207`-d RTMPose
+`MotionEncoder → Linear → T5-base` architecture in `mogloss_translator.py`.)*
 
 This is a separate research track from the MediaPipe landmark → text pipeline
 described in the top-level README. It uses the upstream
@@ -85,14 +89,25 @@ step 205 of 412 and has a resumable checkpoint on disk; it has not been
 evaluated. The uniform arms and the original name arms were trained on the old
 manifest and are not a clean test of the corrected rule.
 
-## Next steps
+## Final corrected seed-0 v2 retrain result (null — pilot shelved)
 
-1. Resume corrected seed-0 name-enriched training from step 205 to step 412
-   and evaluate it on the official test list with the corrected metric.
-2. Compare with the corrected uniform seed-0 baseline.
-3. Replicate corrected name-enriched seeds 1 and 2 if the seed-0 result holds.
-4. Regenerate the missing old seed-1/2 test predictions if corrected
-   rescoring of the old arm is still useful.
+The corrected seed-0 name-enriched v2 retrain finished all 412 steps and was
+evaluated on the official 2,343-clip test set with the corrected metric:
+
+| Metric | Uniform | Name-enriched (v2) | Difference |
+|---|---:|---:|---:|
+| Name-token recall | 5.38% (29/539) | 6.68% (36/539) | +1.30 pp |
+| Extra name tokens | 229 | 327 | **+98** |
+| Name-token precision | 11.24% | 9.92% | −1.32 pp |
+
+- Paired bootstrap: recall `+1.30 pp` (95% CI `[−0.39, 3.09]`), extra tokens
+  CI `[61, 141]`, precision CI `[−4.49, 1.79]`.
+- McNemar on matched name tokens: `p = 0.143` (not significant).
+- Overall translation score from `scores.json`: BLEU-4 `6.52`.
+
+**Decision:** This name-selection heuristic significantly increased extra
+hallucinated name tokens without statistically significant recall or precision
+gains, so the pilot is **shelved**. Do not revive it without a new hypothesis.
 
 ## Limitations
 
