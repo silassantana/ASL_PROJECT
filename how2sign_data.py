@@ -37,11 +37,38 @@ _REQUIRED_COLUMNS = {
 }
 
 
+def _mojibake_score(text: str) -> int:
+    return sum(text.count(ch) for ch in ("\u00e2", "\u00c3", "\u00c2", "\ufffd"))
+
+
+def _repair_utf8_mojibake(text: str) -> str:
+    """Undo the cp1252/latin-1 decoding damage found in upstream How2Sign text.
+
+    Some official How2Sign captions contain UTF-8 bytes that were decoded as
+    latin-1/cp1252 and re-encoded (for example ``Iâ€™m`` instead of ``I’m``).
+    Round-trip those strings back through UTF-8 when that reduces the mojibake
+    markers; leave ordinary accented text alone.
+    """
+    if not any(ch in text for ch in ("\u00e2", "\u00c3", "\u00c2")):
+        return text
+    before = _mojibake_score(text)
+    for encoding in ("latin1", "cp1252"):
+        try:
+            repaired = text.encode(encoding).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        if repaired != text and _mojibake_score(repaired) < before:
+            return repaired
+    return text
+
+
 def clean_text(text: str | None) -> str:
-    """Collapse whitespace; How2Sign references keep their original casing."""
+    """Collapse whitespace and repair known encoding damage in references."""
     if text is None:
         return ""
-    return re.sub(r"\s+", " ", str(text)).strip()
+    text = _repair_utf8_mojibake(str(text))
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def read_realigned_csv(csv_path: str | Path, split: str | None = None) -> list[dict]:

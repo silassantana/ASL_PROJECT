@@ -117,6 +117,15 @@ class TestSharedHelpers:
         assert len(group_by_video(rows)["a"]) == 2
         assert clean_text("  hi\tthere\n") == "hi there"
 
+    def test_clean_text_repairs_upstream_mojibake_and_curly_apostrophes(self):
+        original = "I’m sorry, don’t forget."
+        expected = "I'm sorry, don't forget."
+        assert clean_text(original) == expected
+        for encoding in ("latin1", "cp1252"):
+            mangled = original.encode("utf-8").decode(encoding)
+            assert clean_text(mangled) == expected
+        assert clean_text("café") == "café"
+
     @pytest.mark.parametrize("source_fps", [24.0, 25.0, 29.97, 30.0])
     def test_expected_target_frames_matches_brute_force(self, source_fps):
         for n_source in (1, 2, 24, 25, 100, 1761):
