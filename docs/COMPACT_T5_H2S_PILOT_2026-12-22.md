@@ -39,21 +39,38 @@ CPU student likely needs YouTube-ASL and/or teacher distillation from MoGloss.
   dropout feeds pretrained `google/t5-v1_1-small`; no temporal encoder.
   Input features are standardized with train-set mean/std (stored in H5).
 - AdamW lr 3e-4, 500-step warmup + cosine, weight decay 0.01, label smoothing
-  0.1, grad clip 1.0, batch 16 × grad accumulation 8 (effective 128), 20 epochs.
+  0.1, grad clip 1.0, batch 16 × grad accumulation 8 (effective 128); planned
+  20 epochs but **stopped after epoch 8** to move the T4 to teacher inference.
 - T4 timing: ~1.6 s/optimizer step; first epoch (including 250-span val) 437.8s.
-- First validation (epoch 1, greedy): **BLEU-4 0.15**, BLEU-1 4.58, WER 199.1%,
-  n=250. Training loss was still falling (14.46 → ~6.66 within epoch 1); this is
-  an early, undertrained reading, not a conclusion.
+- Validation (250 spans, greedy, n=250): epoch 1 B4 0.149, epoch 2 0.069,
+  epoch 3 0.189, epoch 4 0.589, epoch 5 0.932, epoch 6 0.472, epoch 7 **1.269**
+  (best; B1 10.85, WER 110.8%), epoch 8 0.833. The curve is noisy but has
+  already passed the compact paper's H2S-only 0.82; further H2S-only epochs
+  look like a poor use of the T4 compared with the distillation pilot.
+- **No full-test evaluation yet** for this student. Best checkpoint:
+  `/content/compact_h2s_run/best.pt` (epoch 7, 295 MB). Run logs/metrics at
+  `/content/compact_h2s_train.log` and `/content/compact_h2s_run/metrics.json`.
 - Run: `/content/compact_h2s_run` (latest.pt, best.pt, metrics.json);
   log `/content/compact_h2s_train.log`; scripts
   `/content/train_compact_t5.py`, `/content/eval_compact_t5.py`.
 
-## Next
+## YouTube-ASL distillation pilot (started)
 
-1. Let the 20-epoch H2S-only run finish; evaluate the best val checkpoint on
-   all 2,342 official test clips (beam 5, max_new_tokens 128).
-2. Record both val and test; compare with the compact-paper H2S-only number and
-   the MoGloss T5-base baseline (11.16 B4).
-3. If it is as weak as the paper suggests, the next experiment is a compact
-   student trained on YouTube-ASL + How2Sign (or distilled from MoGloss teacher
-   outputs). That is a multi-hour, larger-data step; H2S-only is the control.
+- Source: MoGloss `keypoints/rtmpose_2d/youtube_asl/` (19 shards, 18.54 GB) plus
+  `metadata/youtube_asl.jsonl` (232,129 rows) and `splits/setting_b/*`.
+  `setting_b/train.txt` has **228,399** `yt__` IDs; `val.txt` **572**;
+  `test_youtube_asl.txt` **3,158**. Train/val/test overlap = 0.
+- Pilot sample (seed 42): **20,000 train clips from 5,938 videos** + **572 val**.
+  Manifest: `D:\asl_data\distill_yt_pilot\pilot20k_manifest.jsonl`.
+- H5: `/content/distill_yt_pilot/yt_pilot20k_256.h5` (858 MB; 20,572 clips;
+  207-d features, 256-frame cap; train/val/human captions; ID→string mapping).
+  Val keys were remapped from global indices 20000–20571 to 0–571 and verified
+  (`val 572/572`, `train 20000/20000`).
+- Teacher: MoGloss `all_data.pt` (CC-BY-NC-4.0) on the T4, beam 4, max_new 64,
+  no_repeat_ngram 3, repetition penalty 1.2, outputs + `mean_token_prob` +
+  quote/story flags. Smoke test: 40 rows in 12 s, clean outputs; full run started
+  on all 20,572 clips (resumable JSONL
+  `/content/distill_yt_pilot/teacher_pilot20k.jsonl`), about 2.5 h.
+- Next: compare MoGloss teacher outputs against source YouTube-ASL captions,
+  then train a compact student on the teacher-labeled pilot and a human-caption
+  control; evaluate both on held-out YT val and the How2Sign 250 val/2,342 test.
