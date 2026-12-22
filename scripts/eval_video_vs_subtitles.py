@@ -13,9 +13,10 @@ Three ways to run it:
          --out-dir outputs/eval_csk
 
 2. **Single video (or cached RTMPose .npz) + subtitle-span evaluation:**
-   Extracts (or loads) RTMPose keypoints once, translates each merged subtitle
-   span under ``none`` / ``zero`` / ``shuffle``, and reports BLEU-4, BLEU-1,
-   WER, plus best/worst segments:
+   Extracts (or loads) RTMPose keypoints once, translates each active merged
+   subtitle span (filtered by ``--min-hand-frac``, default ``0.25``; pass
+   ``0.0`` to include every merged span) under ``none`` / ``zero`` / ``shuffle``,
+   and reports per-span and boundary-independent stream metrics:
 
        python scripts/eval_video_vs_subtitles.py \
          --features D:/asl_data/samples/christine_sun_kim_rtm_full.npz \
@@ -70,17 +71,31 @@ def _clean_cue_text(raw: str) -> str:
     return text
 
 
-def parse_subtitles(path: str | Path) -> list[dict]:
+def _strip_rolling_overlap(prev_lines: list[str], cur_lines: list[str]) -> list[str]:
+    """Drop the longest prefix of ``cur_lines`` that matches a suffix of ``prev_lines``."""
+    max_k = min(len(prev_lines), len(cur_lines))
+    for k in range(max_k, 0, -1):
+        if prev_lines[-k:] == cur_lines[:k]:
+            return cur_lines[k:]
+    return cur_lines
+
+
+def parse_subtitles(path: str | Path, *, dedup_rolling: bool | None = None) -> list[dict]:
     """Parse ``.srt`` or ``.vtt`` cues into ``[{"start_s", "end_s", "text"}, ...]``.
 
-    Strips WebVTT tags, HTML entities, sound-effect markers like ``[Music]``,
-    and consecutive duplicate lines commonly emitted by YouTube auto-captions.
+    Strips WebVTT tags, HTML entities, and sound-effect markers like ``[Music]``.
+    Rolling-caption suffix/prefix deduplication runs when ``dedup_rolling=True``,
+    or automatically for ``.vtt`` / ``WEBVTT`` files; ``.srt`` files preserve
+    repeated cues verbatim so looping translator predictions are never dropped.
     """
-    raw = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+    p = Path(path)
+    raw = p.read_text(encoding="utf-8-sig", errors="replace")
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     blocks = re.split(r"\n{2,}", raw.strip())
+    is_vtt = p.suffix.lower() == ".vtt" or raw.lstrip().startswith("WEBVTT")
+    use_rolling_dedup = is_vtt if dedup_rolling is None else bool(dedup_rolling)
     cues: list[dict] = []
-    last_text = ""
+    last_lines: list[str] = []
 
     for block in blocks:
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
@@ -101,23 +116,25 @@ def parse_subtitles(path: str | Path) -> list[dict]:
         if end_s <= start_s:
             continue
         body_lines = lines[ts_idx + 1 :]
-        # Drop duplicate lines within a rolling cue and vs the previous cue
-        dedup: list[str] = []
+        cleaned_lines: list[str] = []
         for ln in body_lines:
             cleaned = _clean_cue_text(ln)
             if not cleaned or _SOUND_ONLY_RE.match(cleaned):
                 continue
-            if cleaned == last_text or (dedup and cleaned == dedup[-1]):
+            if use_rolling_dedup and cleaned_lines and cleaned == cleaned_lines[-1]:
                 continue
-            dedup.append(cleaned)
-        if not dedup:
+            cleaned_lines.append(cleaned)
+        if not cleaned_lines:
             continue
-        text = " ".join(dedup)
-        # Skip exact repeat or tiny rolling overlap where the previous cue ends with this text
-        if last_text and text == last_text:
-            continue
+        if use_rolling_dedup:
+            kept_lines = _strip_rolling_overlap(last_lines, cleaned_lines)
+            last_lines = cleaned_lines
+            if not kept_lines:
+                continue
+        else:
+            kept_lines = cleaned_lines
+        text = " ".join(kept_lines)
         cues.append({"start_s": round(start_s, 3), "end_s": round(end_s, 3), "text": text})
-        last_text = dedup[-1]
     return cues
 
 
@@ -149,9 +166,18 @@ def merge_cues(
     return merged
 
 
-def align_pred_srt_to_refs(pred_cues: list[dict], ref_cues: list[dict]) -> list[dict]:
-    """Align each predicted cue to the reference span with maximum temporal overlap."""
+def align_pred_srt_with_unmatched(
+    pred_cues: list[dict], ref_cues: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    """Align each predicted cue to its max-overlap reference span and track unmatched cues.
+
+    Returns ``(aligned_pairs, unmatched_preds)``. Any predicted cue that has zero
+    temporal overlap with every reference span is returned in ``unmatched_preds``
+    so hallucinations in gaps are reported and penalized by stream metrics rather
+    than silently dropped.
+    """
     buckets: list[list[str]] = [[] for _ in ref_cues]
+    unmatched: list[dict] = []
     for pred in pred_cues:
         p0, p1 = pred["start_s"], pred["end_s"]
         best_idx = -1
@@ -163,7 +189,14 @@ def align_pred_srt_to_refs(pred_cues: list[dict], ref_cues: list[dict]) -> list[
                 best_idx = idx
         if best_idx >= 0:
             buckets[best_idx].append(pred["text"])
-    return [
+        else:
+            unmatched.append({
+                "start_s": p0,
+                "end_s": p1,
+                "text": pred["text"],
+                "word_count": len(normalize_text(pred["text"]).split()),
+            })
+    aligned = [
         {
             "start_s": ref["start_s"],
             "end_s": ref["end_s"],
@@ -172,6 +205,13 @@ def align_pred_srt_to_refs(pred_cues: list[dict], ref_cues: list[dict]) -> list[
         }
         for ref, parts in zip(ref_cues, buckets)
     ]
+    return aligned, unmatched
+
+
+def align_pred_srt_to_refs(pred_cues: list[dict], ref_cues: list[dict]) -> list[dict]:
+    """Align each predicted cue to the reference span with maximum temporal overlap."""
+    aligned, _ = align_pred_srt_with_unmatched(pred_cues, ref_cues)
+    return aligned
 
 
 def _token_f1_overlap(pred: str, ref: str) -> float:
@@ -187,15 +227,49 @@ def _token_f1_overlap(pred: str, ref: str) -> float:
     return 2.0 * prec * rec / (prec + rec)
 
 
-def _score_pairs(pairs: list[dict]) -> dict:
+def _stream_metrics(
+    pairs: list[dict], unmatched_preds: list[dict] | None = None
+) -> dict:
+    """Boundary-independent timeline metrics including any unmatched predictions."""
+    events: list[tuple[float, str]] = [
+        (p["start_s"], p["prediction"]) for p in pairs if p["prediction"].strip()
+    ]
+    for u in unmatched_preds or []:
+        if u["text"].strip():
+            events.append((u["start_s"], u["text"]))
+    events.sort(key=lambda item: item[0])
+    pred_stream = " ".join(text for _, text in events)
+    ref_stream = " ".join(p["reference"] for p in pairs)
+    sm = compute_metrics([pred_stream], [ref_stream])
+    pw = len(normalize_text(pred_stream).split())
+    rw = len(normalize_text(ref_stream).split())
+    return {
+        "bleu": sm["bleu"],
+        "bleu_1": sm["bleu_1"],
+        "wer": sm["wer"],
+        "token_f1": _token_f1_overlap(pred_stream, ref_stream),
+        "length_ratio": float(pw / max(rw, 1)),
+        "pred_words": pw,
+        "ref_words": rw,
+    }
+
+
+def _score_pairs(
+    pairs: list[dict], *, unmatched_preds: list[dict] | None = None
+) -> dict:
     preds = [p["prediction"] for p in pairs]
     refs = [p["reference"] for p in pairs]
     m = compute_metrics(preds, refs)
     pred_words = sum(len(normalize_text(p).split()) for p in preds)
     ref_words = sum(len(normalize_text(r).split()) for r in refs)
+    unmatched = unmatched_preds or []
+    unmatched_words = sum(len(normalize_text(u["text"]).split()) for u in unmatched)
     m["length_ratio"] = float(pred_words / max(ref_words, 1))
     m["unique_preds"] = len({normalize_text(p) for p in preds})
     m["mean_token_f1"] = float(np.mean([_token_f1_overlap(p, r) for p, r in zip(preds, refs)]))
+    m["unmatched_pred_count"] = len(unmatched)
+    m["unmatched_pred_words"] = unmatched_words
+    m["stream"] = _stream_metrics(pairs, unmatched)
     return m
 
 
@@ -204,6 +278,44 @@ def _fmt_time(seconds: float) -> str:
     m, sec = divmod(s, 60)
     h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
+
+def _filter_spans_by_hands(
+    scores_arr: np.ndarray,
+    times_arr: np.ndarray,
+    ref_spans: list[dict],
+    min_hand_frac: float,
+) -> tuple[list[tuple[dict, np.ndarray]], list[dict]]:
+    """Split ``ref_spans`` into active spans (with frame indices) and skipped spans."""
+    from rtmpose_features import DEFAULT_CONF_THRESHOLD
+
+    hand_vis = (
+        (scores_arr[:, 91:112].mean(axis=1) > DEFAULT_CONF_THRESHOLD)
+        | (scores_arr[:, 112:133].mean(axis=1) > DEFAULT_CONF_THRESHOLD)
+    )
+    active_spans: list[tuple[dict, np.ndarray]] = []
+    skipped_spans: list[dict] = []
+    for span in ref_spans:
+        idx = np.where((times_arr >= span["start_s"]) & (times_arr <= span["end_s"]))[0]
+        if len(idx) < 4:
+            skipped_spans.append({
+                "start_s": span["start_s"],
+                "end_s": span["end_s"],
+                "reason": "too_few_frames",
+                "frames": int(len(idx)),
+            })
+            continue
+        hand_frac = float(hand_vis[idx].mean())
+        if hand_frac < min_hand_frac:
+            skipped_spans.append({
+                "start_s": span["start_s"],
+                "end_s": span["end_s"],
+                "reason": "low_hand_frac",
+                "hand_frac": round(hand_frac, 4),
+            })
+            continue
+        active_spans.append((span, idx))
+    return active_spans, skipped_spans
 
 
 def _evaluate_one_model(
@@ -225,23 +337,19 @@ def _evaluate_one_model(
     min_hand_frac: float,
 ) -> dict:
     from mogloss_translator import translate_features
-    from rtmpose_features import DEFAULT_CONF_THRESHOLD
 
-    hand_vis = (
-        (scores_arr[:, 91:112].mean(axis=1) > DEFAULT_CONF_THRESHOLD)
-        | (scores_arr[:, 112:133].mean(axis=1) > DEFAULT_CONF_THRESHOLD)
+    active_spans, skipped_spans = _filter_spans_by_hands(
+        scores_arr, times_arr, ref_spans, min_hand_frac
     )
-    active_spans = []
-    for span in ref_spans:
-        idx = np.where((times_arr >= span["start_s"]) & (times_arr <= span["end_s"]))[0]
-        if len(idx) < 4:
-            continue
-        if float(hand_vis[idx].mean()) < min_hand_frac:
-            continue
-        active_spans.append((span, idx))
-
     if not active_spans:
         raise RuntimeError(f"{name}: no active signing spans matched the subtitle timestamps")
+    if skipped_spans:
+        print(
+            f"  [{name}] span filter (min_hand_frac={min_hand_frac:.2f}): "
+            f"kept {len(active_spans)}/{len(ref_spans)} spans "
+            f"(skipped {len(skipped_spans)} low-hand/short spans)",
+            flush=True,
+        )
 
     by_ablation: dict[str, dict] = {}
     for mode in ablations:
@@ -270,15 +378,24 @@ def _evaluate_one_model(
         elapsed = time.monotonic() - t0
         metrics = _score_pairs(pairs)
         metrics["elapsed_s"] = round(elapsed, 2)
-        by_ablation[mode] = {"metrics": metrics, "pairs": pairs}
+        by_ablation[mode] = {"metrics": metrics, "pairs": pairs, "unmatched_preds": []}
+        sm = metrics["stream"]
         print(
-            f"  [{name}] {mode:7s}: n={metrics['num_examples']}  "
+            f"  [{name}] {mode:7s}: n={metrics['num_examples']}/{len(ref_spans)}  "
             f"BLEU-4={metrics['bleu']:.2f}  BLEU-1={metrics['bleu_1']:.2f}  "
             f"WER={metrics['wer']*100:.1f}%  tokF1={metrics['mean_token_f1']*100:.1f}%  "
-            f"lenR={metrics['length_ratio']:.2f}  uniq={metrics['unique_preds']}  ({elapsed:.1f}s)",
+            f"lenR={metrics['length_ratio']:.2f}  uniq={metrics['unique_preds']}  "
+            f"| stream WER={sm['wer']*100:.1f}% B4={sm['bleu']:.2f}  ({elapsed:.1f}s)",
             flush=True,
         )
-    return {"name": name, "mode": "model", "ablations": by_ablation}
+    return {
+        "name": name,
+        "mode": "model",
+        "total_ref_spans": len(ref_spans),
+        "skipped_spans": skipped_spans,
+        "span_filter": f"min_hand_frac={min_hand_frac:.2f}",
+        "ablations": by_ablation,
+    }
 
 
 def _extract_or_load_features(entry: dict, target_fps: float, device_str: str):
@@ -336,28 +453,47 @@ def _extract_or_load_features(entry: dict, target_fps: float, device_str: str):
 
 def _write_markdown_report(out_path: Path, results: list[dict], corpus: dict) -> None:
     lines = ["# ASL Video vs. Subtitle Evaluation Report", ""]
-    lines.append("| Video | Ablation | n | BLEU-4 | BLEU-1 | WER | Tok-F1 | Len ratio | Unique |")
-    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append(
+        "| Video | Mode | Ablation | Spans (used/total) | Filter | "
+        "BLEU-4 | BLEU-1 | WER | Tok-F1 | Len ratio | Unique | Unmatched | Stream WER | Stream B4 |"
+    )
+    lines.append("|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for res in results:
+        total = res.get("total_ref_spans")
+        filt = res.get("span_filter", "none")
         for mode, block in res["ablations"].items():
             m = block["metrics"]
+            sm = m["stream"]
+            span_col = f"{m['num_examples']}/{total}" if total is not None else str(m["num_examples"])
             lines.append(
-                f"| {res['name']} | {mode} | {m['num_examples']} | {m['bleu']:.2f} | "
-                f"{m['bleu_1']:.2f} | {m['wer']*100:.1f}% | {m['mean_token_f1']*100:.1f}% | "
-                f"{m['length_ratio']:.2f} | {m['unique_preds']} |"
+                f"| {res['name']} | {res['mode']} | {mode} | {span_col} | {filt} | "
+                f"{m['bleu']:.2f} | {m['bleu_1']:.2f} | {m['wer']*100:.1f}% | "
+                f"{m['mean_token_f1']*100:.1f}% | {m['length_ratio']:.2f} | "
+                f"{m['unique_preds']} | {m['unmatched_pred_count']} ({m['unmatched_pred_words']}w) | "
+                f"{sm['wer']*100:.1f}% | {sm['bleu']:.2f} |"
             )
     if corpus:
         lines.extend(["", "## Corpus-wide aggregate", ""])
         for mode, m in corpus.items():
+            sm = m["stream"]
             lines.append(
                 f"- **{mode}**: n={m['num_examples']}, BLEU-4=`{m['bleu']:.2f}`, "
                 f"BLEU-1=`{m['bleu_1']:.2f}`, WER=`{m['wer']*100:.1f}%`, "
-                f"Tok-F1=`{m['mean_token_f1']*100:.1f}%`"
+                f"Tok-F1=`{m['mean_token_f1']*100:.1f}%`, "
+                f"unmatched=`{m['unmatched_pred_count']}` ({m['unmatched_pred_words']}w), "
+                f"stream WER=`{sm['wer']*100:.1f}%`, stream B4=`{sm['bleu']:.2f}`"
             )
     for res in results:
         real = res["ablations"].get("none") or next(iter(res["ablations"].values()))
         ranked = sorted(real["pairs"], key=lambda p: p["token_f1"], reverse=True)
-        lines.extend(["", f"## {res['name']} — best & worst segments", "", "### Top 5 matches", ""])
+        lines.extend(["", f"## {res['name']} — best & worst segments", ""])
+        if res.get("skipped_spans"):
+            lines.append(
+                f"> Skipped **{len(res['skipped_spans'])}/{res['total_ref_spans']}** "
+                f"reference spans due to `{res['span_filter']}`."
+            )
+            lines.append("")
+        lines.extend(["### Top 5 matches", ""])
         for p in ranked[:5]:
             lines.append(
                 f"- `[{_fmt_time(p['start_s'])}-{_fmt_time(p['end_s'])}]` "
@@ -373,6 +509,23 @@ def _write_markdown_report(out_path: Path, results: list[dict], corpus: dict) ->
                 f"  - **PRED:** {p['prediction']}  \n"
                 f"  - **REF:**  {p['reference']}"
             )
+        unmatched = real.get("unmatched_preds") or []
+        if unmatched:
+            lines.extend(["", f"### Unmatched predictions ({len(unmatched)})", ""])
+            for u in unmatched[:15]:
+                lines.append(
+                    f"- `[{_fmt_time(u['start_s'])}-{_fmt_time(u['end_s'])}]` "
+                    f"({u['word_count']}w) {u['text']}"
+                )
+            if len(unmatched) > 15:
+                lines.append(f"- ... ({len(unmatched) - 15} more in `summary.json`)")
+    lines.extend([
+        "",
+        "> **Alignment note:** Per-span BLEU/WER assigns each predicted cue to its "
+        "single max-overlap reference span, so differing segment boundaries can leave "
+        "adjacent spans empty. **Stream WER / Stream B4** concatenates the full "
+        "timeline (including unmatched predictions) and is invariant to segmentation.",
+    ])
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -430,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
 
     results: list[dict] = []
     corpus_pairs: dict[str, list[dict]] = {}
+    corpus_unmatched: dict[str, list[dict]] = {}
     for entry in entries:
         name = entry["name"]
         raw_ref = parse_subtitles(entry["subtitles"])
@@ -438,18 +592,49 @@ def main(argv: list[str] | None = None) -> int:
 
         if entry.get("pred_srt"):
             pred_cues = parse_subtitles(entry["pred_srt"])
-            pairs = align_pred_srt_to_refs(pred_cues, ref_spans)
+            skipped_spans: list[dict] = []
+            scored_spans = ref_spans
+            span_filter = "none"
+            if entry.get("features") and args.min_hand_frac > 0.0:
+                with np.load(entry["features"], allow_pickle=False) as d:
+                    scores_arr = np.asarray(d["scores"], dtype=np.float32)
+                    times_arr = np.asarray(d["times"], dtype=np.float64)
+                active, skipped_spans = _filter_spans_by_hands(
+                    scores_arr, times_arr, ref_spans, args.min_hand_frac
+                )
+                scored_spans = [s for s, _ in active]
+                span_filter = f"min_hand_frac={args.min_hand_frac:.2f}"
+                if skipped_spans:
+                    print(
+                        f"  [{name}] span filter ({span_filter}): "
+                        f"kept {len(scored_spans)}/{len(ref_spans)} spans "
+                        f"(skipped {len(skipped_spans)} low-hand/short spans)",
+                        flush=True,
+                    )
+            pairs, unmatched = align_pred_srt_with_unmatched(pred_cues, scored_spans)
             for p in pairs:
                 p["token_f1"] = round(_token_f1_overlap(p["prediction"], p["reference"]), 4)
-            metrics = _score_pairs(pairs)
+            metrics = _score_pairs(pairs, unmatched_preds=unmatched)
+            sm = metrics["stream"]
             print(
-                f"  [{name}] pred_srt: n={metrics['num_examples']}  "
+                f"  [{name}] pred_srt: n={metrics['num_examples']}/{len(ref_spans)}  "
                 f"BLEU-4={metrics['bleu']:.2f}  BLEU-1={metrics['bleu_1']:.2f}  "
                 f"WER={metrics['wer']*100:.1f}%  tokF1={metrics['mean_token_f1']*100:.1f}%  "
-                f"lenR={metrics['length_ratio']:.2f}",
+                f"lenR={metrics['length_ratio']:.2f}  unmatched={metrics['unmatched_pred_count']} "
+                f"({metrics['unmatched_pred_words']}w)  "
+                f"| stream WER={sm['wer']*100:.1f}% B4={sm['bleu']:.2f}",
                 flush=True,
             )
-            res = {"name": name, "mode": "pred_srt", "ablations": {"none": {"metrics": metrics, "pairs": pairs}}}
+            res = {
+                "name": name,
+                "mode": "pred_srt",
+                "total_ref_spans": len(ref_spans),
+                "skipped_spans": skipped_spans,
+                "span_filter": span_filter,
+                "ablations": {
+                    "none": {"metrics": metrics, "pairs": pairs, "unmatched_preds": unmatched}
+                },
+            }
         else:
             feats, scores, times = _extract_or_load_features(entry, args.target_fps, device.type)
             res = _evaluate_one_model(
@@ -464,9 +649,11 @@ def main(argv: list[str] | None = None) -> int:
         results.append(res)
         for mode, block in res["ablations"].items():
             corpus_pairs.setdefault(mode, []).extend(block["pairs"])
+            corpus_unmatched.setdefault(mode, []).extend(block.get("unmatched_preds") or [])
 
     corpus_metrics = {
-        mode: _score_pairs(pairs) for mode, pairs in corpus_pairs.items() if pairs
+        mode: _score_pairs(pairs, unmatched_preds=corpus_unmatched.get(mode))
+        for mode, pairs in corpus_pairs.items() if pairs
     } if len(results) > 1 else {}
 
     out_dir = Path(args.out_dir)
