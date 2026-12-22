@@ -60,3 +60,29 @@ better precision.
   general hallucination detector.
 - Calibration JSON: `D:\asl_data\samples\csk_conf_results.json` (also on Drive
   at `gdrive:ASL_PROJECT_Colab/samples/csk_conf_results.json`).
+
+## Held-out validation on the 5-video How2Sign val batch (63 spans)
+
+Re-ran the same five val videos and 63 reference spans on a T4 with MoGloss
+`all_data.pt` and the same decoding settings. The regenerated text matches the
+previous val benchmark outputs exactly on all 63 rows (baseline BLEU-4 17.75).
+No quote artifacts or story leaks occurred in this in-domain set.
+
+| Policy | Kept (coverage) | BLEU-4 | BLEU-1 | WER | Tok-F1 |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 63/63 (100%) | 17.75 | 46.14 | 74.7% | 45.3% |
+| `mean_token_prob ≥ 0.40` | 61/63 (96.8%) | 18.10 | 46.15 | 73.2% | 45.7% |
+| **`≥ 0.45` (CSK-chosen)** | **58/63 (92.1%)** | **18.54** | 46.85 | 71.6% | 47.6% |
+| **`≥ 0.50`** | **55/63 (87.3%)** | **18.92** | 47.21 | 70.2% | 48.4% |
+| `≥ 0.60` (not selected) | 34/63 (54.0%) | 22.63 | 48.76 | 65.3% | 52.5% |
+
+The CSK-chosen 0.45 threshold does not hurt held-out val: it loses only 5/63
+spans and raises BLEU-4 by +0.79. The threshold still has caveats: both
+calibration and validation are small (156 CSK spans, 63 val spans from five
+purposively selected videos), the confidence distribution is shifted (45% of
+CSK spans abstain at 0.45 vs 8% of val spans), and the full 2,342-clip test
+has not been confidence-scored. Keep the default at 0 for now; treat 0.45 as
+the recommended opt-in setting pending full-test validation.
+
+Artifacts: `D:\asl_data\samples\h2s_val_conf_results.json`,
+`D:\asl_data\samples\h2s_val_refs63.json`.
