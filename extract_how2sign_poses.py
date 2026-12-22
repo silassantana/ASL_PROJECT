@@ -235,6 +235,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="Extract at most this many videos per selected split")
     parser.add_argument("--video-names", nargs="+", default=None,
                         help="Optional explicit VIDEO_NAME list (ignores --max-videos)")
+    parser.add_argument("--video-names-file", default=None,
+                        help="Optional text file with one VIDEO_NAME per line "
+                             "(safe for names beginning with '-')")
     args = parser.parse_args(argv)
 
     if args.workers < 1:
@@ -267,8 +270,20 @@ def main(argv: list[str] | None = None) -> int:
                 video_split[name] = split
                 ordered_names.append(name)
 
+    explicit_names: list[str] = []
     if args.video_names:
-        selected = list(dict.fromkeys(args.video_names))
+        explicit_names.extend(args.video_names)
+    if args.video_names_file:
+        names_path = Path(args.video_names_file).expanduser().resolve()
+        if not names_path.is_file():
+            raise SystemExit(f"video-names-file not found: {names_path}")
+        for line in names_path.read_text(encoding="utf-8").splitlines():
+            name = line.strip()
+            if name and not name.startswith("#"):
+                explicit_names.append(name)
+
+    if explicit_names:
+        selected = list(dict.fromkeys(explicit_names))
         missing_names = [n for n in selected if n not in video_split]
         if missing_names:
             raise SystemExit(

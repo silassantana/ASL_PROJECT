@@ -35,6 +35,11 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset, Sampler
 from tqdm import tqdm
 
+REPO_ROOT = Path(__file__).resolve().parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+from pose_features import canonicalize_poses  # noqa: E402
+
 
 # ---------------------------------------------------------------------------
 # Model
@@ -445,14 +450,91 @@ def save_encoder_weights(path: str, model: nn.Module):
 # Main
 # ---------------------------------------------------------------------------
 
-def main():
+class SegmentPoseDataset(Dataset):
+    """Reads variable-length pose clips from a segment H5 (``<split>/clips/{i}``)."""
+
+    def __init__(self, h5_path: str, split: str, max_frames: int = 600,
+                 mean: np.ndarray | None = None,
+                 std: np.ndarray | None = None,
+                 canonical_features: bool = False):
+        self.h5_path = h5_path
+        self.split = split
+        self.max_frames = max_frames
+        self.mean = mean
+        self.std = std
+        self.canonical_features = canonical_features
+        self._h5 = None
+        with h5py.File(h5_path, "r") as f:
+            self.n = int(f[f"{split}/n"][()])
+
+    def _open(self):
+        if self._h5 is None:
+            self._h5 = h5py.File(self.h5_path, "r", swmr=True)
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, idx):
+        self._open()
+        poses = self._h5[f"{self.split}/clips/{idx}"][:self.max_frames].astype(np.float32)
+        if self.canonical_features:
+            poses = canonicalize_poses(poses)
+        if self.mean is not None and self.std is not None:
+            poses = np.clip((poses - self.mean) / self.std, -10.0, 10.0).astype(np.float32)
+        return torch.from_numpy(poses), f"{self.split}_{idx}"
+
+
+def detect_h5_format(h5_path: str) -> str:
+    """Infer whether an H5 is video-level (``poses``) or segment-level (``segments``)."""
+    with h5py.File(h5_path, "r") as f:
+        if "poses" in f and "index" in f:
+            return "poses"
+        if "train" in f and "clips" in f["train"] and "n" in f["train"]:
+            return "segments"
+    raise ValueError(
+        f"cannot infer H5 format for {h5_path}; expected poses/index or train/clips/n"
+    )
+
+
+def compute_segment_stats(h5_path: str, n_train: int, max_frames: int,
+                          canonical_features: bool = False,
+                          sample_cap: int = 2000) -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.RandomState(42)
+    indices = rng.choice(n_train, size=min(n_train, sample_cap), replace=False)
+    with h5py.File(h5_path, "r") as f:
+        first = f["train/clips/0"][:max_frames].astype(np.float32)
+        if canonical_features:
+            first = canonicalize_poses(first)
+        D = first.shape[1]
+        running_sum = np.zeros(D, dtype=np.float64)
+        running_sq = np.zeros(D, dtype=np.float64)
+        total = 0
+        for idx in tqdm(indices, desc="Computing stats", unit="clip"):
+            poses = f[f"train/clips/{int(idx)}"][:max_frames].astype(np.float32)
+            if canonical_features:
+                poses = canonicalize_poses(poses)
+            poses64 = poses.astype(np.float64)
+            running_sum += poses64.sum(axis=0)
+            running_sq += (poses64 ** 2).sum(axis=0)
+            total += poses64.shape[0]
+    mean = (running_sum / total).astype(np.float32)
+    var = (running_sq / total) - (mean.astype(np.float64) ** 2)
+    std = np.sqrt(np.maximum(var, 1e-8)).astype(np.float32)
+    return mean, std
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data",        required=True, help="Path to youtube_asl_poses.h5")
+    parser.add_argument("--data",        required=True, help="Path to pose or segment .h5")
+    parser.add_argument("--h5-format",   choices=("auto", "poses", "segments"), default="auto",
+                        help="H5 layout (default: auto-detect)")
+    parser.add_argument("--canonical-features", action="store_true",
+                        help="Convert raw landmarks to shoulder-centered canonical features")
     parser.add_argument("--save-dir",    default="checkpoints_temporal")
     parser.add_argument("--hidden-dim",  type=int, default=256)
     parser.add_argument("--num-layers",  type=int, default=4)
     parser.add_argument("--num-heads",   type=int, default=8)
-    parser.add_argument("--conv-kernel", type=int, default=9)
+    parser.add_argument("--conv-kernel", type=int, default=8)
     parser.add_argument("--dropout",     type=float, default=0.1)
     parser.add_argument("--mask-ratio",  type=float, default=0.20)
     parser.add_argument("--max-frames",  type=int, default=4096)
@@ -467,7 +549,7 @@ def main():
     parser.add_argument("--seed",        type=int, default=42)
     parser.add_argument("--resume",      action="store_true")
     parser.add_argument("--stats-cache", default="", help="Path to .npz stats cache")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -482,49 +564,92 @@ def main():
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.benchmark = True
 
-    # -----------------------------------------------------------------------
-    # 1. Load video index and split train/val
-    # -----------------------------------------------------------------------
-    with h5py.File(args.data, "r") as f:
-        raw_ids = [v.decode("utf-8") if isinstance(v, bytes) else v
-                   for v in f["index"][:]]
-
-    rng = np.random.RandomState(args.seed)
-    rng.shuffle(raw_ids)
-    n_val = max(1, int(len(raw_ids) * args.val_split))
-    val_ids   = raw_ids[:n_val]
-    train_ids = raw_ids[n_val:]
-    print(f"Dataset: {len(train_ids)} train / {len(val_ids)} val", flush=True)
+    h5_format = detect_h5_format(args.data) if args.h5_format == "auto" else args.h5_format
+    print(f"H5 format: {h5_format} (canonical_features={args.canonical_features})", flush=True)
 
     # -----------------------------------------------------------------------
-    # 2. Normalization stats (computed from training set)
+    # 1. Datasets, split, and normalization stats
     # -----------------------------------------------------------------------
     stats_cache = args.stats_cache or str(save_dir / "train_stats.npz")
-    if os.path.exists(stats_cache):
-        d = np.load(stats_cache)
-        mean, std = d["mean"], d["std"]
-        print("Loaded normalisation stats from cache.", flush=True)
-    else:
-        print("Computing normalisation stats from training set …", flush=True)
-        mean, std = compute_stats(args.data, train_ids)
-        np.savez(stats_cache, mean=mean, std=std)
-        print(f"Stats saved to {stats_cache}", flush=True)
-
-    # -----------------------------------------------------------------------
-    # 3. Datasets and loaders
-    # -----------------------------------------------------------------------
-    mk_ds = lambda ids: PoseH5Dataset(
-        args.data, ids, max_frames=args.max_frames, mean=mean, std=std
-    )
-    train_ds = mk_ds(train_ids)
-    val_ds   = mk_ds(val_ids)
-
-    def get_lengths(ds):
+    if h5_format == "poses":
         with h5py.File(args.data, "r") as f:
-            return [min(f["poses"][vid].shape[0], args.max_frames) for vid in ds.video_ids]
+            raw_ids = [v.decode("utf-8") if isinstance(v, bytes) else v
+                       for v in f["index"][:]]
+            input_dim = int(f["poses"][raw_ids[0]].shape[1])
 
-    train_lens = get_lengths(train_ds)
-    val_lens   = get_lengths(val_ds)
+        rng = np.random.RandomState(args.seed)
+        rng.shuffle(raw_ids)
+        n_val = max(1, int(len(raw_ids) * args.val_split))
+        val_ids   = raw_ids[:n_val]
+        train_ids = raw_ids[n_val:]
+        print(f"Dataset: {len(train_ids)} train / {len(val_ids)} val", flush=True)
+
+        if os.path.exists(stats_cache):
+            d = np.load(stats_cache)
+            mean, std = d["mean"], d["std"]
+            print("Loaded normalisation stats from cache.", flush=True)
+        else:
+            print("Computing normalisation stats from training set …", flush=True)
+            mean, std = compute_stats(args.data, train_ids)
+            np.savez(stats_cache, mean=mean, std=std)
+            print(f"Stats saved to {stats_cache}", flush=True)
+
+        mk_ds = lambda ids: PoseH5Dataset(
+            args.data, ids, max_frames=args.max_frames, mean=mean, std=std
+        )
+        train_ds = mk_ds(train_ids)
+        val_ds   = mk_ds(val_ids)
+
+        def get_lengths(ds):
+            with h5py.File(args.data, "r") as f:
+                return [min(f["poses"][vid].shape[0], args.max_frames) for vid in ds.video_ids]
+
+        train_lens = get_lengths(train_ds)
+        val_lens   = get_lengths(val_ds)
+    else:
+        with h5py.File(args.data, "r") as f:
+            n_train = int(f["train/n"][()])
+            n_val = int(f["val/n"][()])
+            train_lens = [min(f[f"train/clips/{i}"].shape[0], args.max_frames)
+                          for i in range(n_train)]
+            val_lens   = [min(f[f"val/clips/{i}"].shape[0], args.max_frames)
+                          for i in range(n_val)]
+            has_h5_stats = "stats/mean" in f and "stats/std" in f
+            h5_mean = np.asarray(f["stats/mean"][:], dtype=np.float32) if has_h5_stats else None
+            h5_std = np.asarray(f["stats/std"][:], dtype=np.float32) if has_h5_stats else None
+        print(f"Dataset: {n_train} train / {n_val} val clips", flush=True)
+
+        if args.canonical_features:
+            if os.path.exists(stats_cache):
+                d = np.load(stats_cache)
+                mean, std = d["mean"], d["std"]
+                print("Loaded canonical normalisation stats from cache.", flush=True)
+            else:
+                print("Computing canonical normalisation stats from training clips …", flush=True)
+                mean, std = compute_segment_stats(
+                    args.data, n_train, args.max_frames, canonical_features=True,
+                )
+                np.savez(stats_cache, mean=mean, std=std)
+                print(f"Stats saved to {stats_cache}", flush=True)
+        elif h5_mean is not None and h5_std is not None:
+            mean, std = h5_mean, h5_std
+            np.savez(stats_cache, mean=mean, std=std)
+            print("Loaded normalisation stats from segment H5.", flush=True)
+        else:
+            mean, std = compute_segment_stats(
+                args.data, n_train, args.max_frames, canonical_features=False,
+            )
+            np.savez(stats_cache, mean=mean, std=std)
+        input_dim = int(mean.shape[0])
+
+        train_ds = SegmentPoseDataset(
+            args.data, "train", max_frames=args.max_frames,
+            mean=mean, std=std, canonical_features=args.canonical_features,
+        )
+        val_ds = SegmentPoseDataset(
+            args.data, "val", max_frames=args.max_frames,
+            mean=mean, std=std, canonical_features=args.canonical_features,
+        )
 
     train_loader = DataLoader(
         train_ds,
@@ -546,7 +671,7 @@ def main():
     # 4. Model, optimizer, scheduler
     # -----------------------------------------------------------------------
     model = TemporalPoseEncoder(
-        input_dim=1629,
+        input_dim=input_dim,
         hidden_dim=args.hidden_dim,
         num_layers=args.num_layers,
         num_heads=args.num_heads,
@@ -626,7 +751,19 @@ def main():
 
     print(f"\nDone. Best val MSE: {best_val_loss:.6f}", flush=True)
     print(f"Encoder weights: {save_dir / 'best_encoder_weights.pt'}", flush=True)
+    (save_dir / "metrics.json").write_text(
+        json.dumps({
+            "best_val_loss": float(best_val_loss),
+            "h5_format": h5_format,
+            "canonical_features": bool(args.canonical_features),
+            "input_dim": int(input_dim),
+            "conv_kernel": int(args.conv_kernel),
+            "config": vars(args),
+        }, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

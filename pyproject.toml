@@ -72,7 +72,10 @@ Issues = "https://github.com/silassantana/ASL_PROJECT/issues"
 py-modules = [
     "asl_metrics",
     "how2sign_data",
+    "pose_features",
     "train_temporal_encoder",
+    "train_contrastive",
+    "train_pose2t5",
     "train_seq2seq",
     "build_youtube_asl_h5",
     "build_segment_h5",
