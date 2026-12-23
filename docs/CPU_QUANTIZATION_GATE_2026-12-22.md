@@ -1,0 +1,87 @@
+# CPU quantization gate — MoGloss all_data.pt (2026-12-22)
+
+**Question:** can the strongest free translator, MoGloss `all_data.pt`
+(CC-BY-NC-4.0, 1.59 GB), run acceptably on a CPU with quantization, preserving
+quality and pose grounding? **Answer: yes, per-channel dynamic int8 is viable;
+per-tensor dynamic int8 is not.**
+
+## Setup
+
+- Machine: Windows desktop, 4 PyTorch CPU threads (8 logical cores), PyTorch
+  `2.16.0+cpu`, transformers `5.27.1`.
+- Checkpoint: `D:\asl_checkpoints\mogloss\weights\mogloss\setting_b\translation\mmm_joint\all_data.pt`.
+- Data: `h2s_test_only_256.h5` — the 2,342 How2Sign Setting-B test clips, 207-d
+  RTMPose features capped at 256 frames.
+- Decoding matches the MoGloss How2Sign test run: beam 4, `max_new_tokens=64`,
+  `no_repeat_ngram_size=0`, `repetition_penalty=1.0`, no quote cleanup.
+- Quantization: `torch.ao.quantization.quantize_dynamic(...,
+  {nn.Linear: per_channel_dynamic_qconfig})` for all 227 Linear modules.
+- **Important fix:** quantized Linear exposes `.weight` as a method, tripping
+  `nn.MultiheadAttention`'s fast-path probes in MoGloss's MotionEncoder. The
+  quantized runs disable that fast path
+  (`torch.backends.mha.set_fastpath_enabled(False)`); otherwise they crash.
+- Comparison subsets are duration-stratified (one clip per duration quantile);
+  all scripts/results are under `D:\asl_data\`:
+  `mogloss_cpu_quant_gate*.py`, `mogloss_cpu_timing.py`, and the JSON outputs.
+
+## Results
+
+### 100-clip quality/speed gate (durations 4–256 frames, mean 79)
+
+| | fp32 | per-channel int8 |
+|---|---:|---:|
+| Norm BLEU-4 | 12.75 | **11.31** |
+| Norm BLEU-1 | 29.98 | 29.32 |
+| WER | 98.0% | 98.2% |
+| mean s/clip (one pass) | 3.15 | 2.89 |
+
+Paired bootstrap over the 100 clips: B4 difference **−1.43**, 95% CI
+**[−3.11, +0.02]** — suggestive of a small loss, not statistically resolved.
+(Do not compare this 100-clip subset B4 to the 2,342-clip full-test 11.16.)
+
+An alternating-order timing test (12 stratified clips, lengths 12–233 frames,
+two rounds each, both models loaded) is the reliable speed measurement:
+
+| | fp32 | per-channel int8 |
+|---|---:|---:|
+| mean s/clip | 4.25 | **2.46** |
+| median s/clip | 3.61 | **2.14** |
+| speed-up | — | **1.68–1.73×** |
+
+Memory: fp32 RSS after run 2.26 GB; per-channel int8 **1.35 GB**. Peak during
+load/quantize is ~4.4 GB because both fp32 and quantized models coexist.
+Load time 12–47 s (cache dependent); dynamic quantization takes 12–14 s.
+The earlier non-alternating 100-clip timing showed only 1.09×; CPU noise or
+thermal drift dominated, so the alternating test is the one to quote.
+
+### Grounding still holds (30 stratified clips)
+
+| Ablation | fp32 B4 | per-channel int8 B4 |
+|---|---:|---:|
+| `none` (real) | 15.97 | **15.93** |
+| `shuffle` | 1.60 | 1.60 |
+| `zero` | 0.56 | 0.79 |
+
+So the quantized model still relies on real pose order; it is not an
+input-blind language prior.
+
+### Per-tensor int8 is not acceptable
+
+On 20 clips: fp32 B4 9.67 → default per-tensor int8 **5.76** (B1 25.90→22.22,
+WER 102.8→117.9), speed 3.07→2.02 s/clip. Use **per-channel** weight
+quantization, not the default.
+
+## Verdict and next checks
+
+- **Pass, conditionally:** per-channel dynamic int8 reduces RSS ~40%, runs
+  ~1.7× faster on the alternating benchmark, and preserves None≫shuffle≈zero
+  grounding. Quality is close-to-sufficient but not fully established.
+- **Still needed before shipping:** the full 2,342-clip H2S test in int8 (not
+  just a 100-clip subset), CSK 156 spans, a true laptop (not 8-core desktop),
+  and packaging/loading the quantized weights so inference does not pay the
+  12–14 s conversion on every run.
+- Keep fp32 as the quality reference; use per-channel int8 as the CPU /
+  memory-constrained option. All MoGloss-derived weights remain CC-BY-NC-4.0
+  (Track A, non-commercial).
+- `torch.ao.quantization.quantize_dynamic` is deprecated in this PyTorch build
+  (migrate to torchao for long-term code); it works here but pin the environment.
