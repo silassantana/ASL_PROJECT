@@ -23,6 +23,10 @@ python scripts/local_app.py \
 - `--prebuilt-int8` is optional. Without it, selecting CPU int8 on a request
   loads the raw checkpoint and quantizes on demand (slow, ~30 s startup).
   With it, the app loads the 0.74 GB pre-quantized checkpoint (~4 s).
+- The preview rejects clips longer than **120 s** by default, with a clear
+  message, before starting pose extraction. Use `--max-clip-seconds N` at
+  launch to change that (0 disables the guard; the 30-minute subprocess timeout
+  still applies, so the full 23-minute CSK walkthrough is not suitable).
 - The pre-quantized checkpoint is a pickled model (`weights_only=False`).
   Verify its SHA-256 before use; see the
   [quantization gate](CPU_QUANTIZATION_GATE_2026-12-22.md#trust-record-for-the-prequantized-checkpoint).
@@ -33,6 +37,7 @@ python scripts/local_app.py \
 ## What the UI does
 
 - Accepts an uploaded video (short clips, one signer, good lighting).
+- Rejects clips over the preview duration limit before starting work.
 - CPU int8 is the default precision; FP32 is a toggle.
 - `mean_token_prob ≥ 0.45` default: low-confidence segments get a
   `[uncertain]` prefix in TXT and SRT. Set the slider to 0 to disable.
@@ -58,8 +63,13 @@ python scripts/local_app.py \
 
 ## Validation done
 
-- **105 CPU tests pass**, ruff clean; Gradio Blocks constructed; the local
+- **106 CPU tests pass**, ruff clean; Gradio Blocks constructed; the local
   server returned HTTP 200 on a smoke launch.
+- A real UI attempt uploaded the full **1,403 s (23.4 min)** CSK walkthrough,
+  which took the old app past its 30-minute subprocess timeout and showed a
+  generic error. The app now rejects that clip immediately with a clear
+  duration message; a unit test covers the guard. Use a clip of at most 120 s
+  (under 60 s is faster).
 - End-to-end app call with the pre-quantized checkpoint on a 76 s How2Sign
   validation clip (`DwlVtUKfv3s-5-rgb_front.mp4`): **13 segments**, one flagged
   `[uncertain]` (`p=0.394 < 0.45`), SRT and JSON produced. Wall time **252.6 s**,

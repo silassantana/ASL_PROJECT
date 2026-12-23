@@ -231,7 +231,7 @@ meaningless. No trained translator is included.
 | `train_seq2seq.py`, `asl_metrics.py` | Landmark → English baseline, evaluation metrics and checkpoint contract |
 | `scripts/` | Video/long-video/webcam translators, evaluator, order-swap control, CPU smoke test |
 | `modal_baseline.py` | Optional Modal launcher for the baseline (requires explicit compute budget) |
-| `tests/`, `.github/workflows/ci.yml` | CPU tests (105 passing) and CI |
+| `tests/`, `.github/workflows/ci.yml` | CPU tests (106 passing) and CI |
 | `scripts/local_app.py`, `docs/LOCAL_CPU_APP_2026-12-23.md` | One-command local Gradio file-drop app (CPU-only; research preview) |
 | `docs/GROUNDING_RESULTS_2026-12-22.md` | 270-video contrastive & `pose2t5` grounding results + live Uni-Sign / MoGloss comparison |
 | `docs/FAILED_APPROACHES.md` | What failed before the revival and why |

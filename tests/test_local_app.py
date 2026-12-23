@@ -60,6 +60,23 @@ def test_video_path_accepts_gradio_shapes(tmp_path):
     assert _video_path(None) is None
 
 
+def test_long_clip_is_rejected_before_subprocess(tmp_path, monkeypatch):
+    from scripts import local_app
+
+    video = tmp_path / "long.mp4"
+    video.write_bytes(b"x")
+    ckpt = tmp_path / "all_data.pt"
+    ckpt.write_bytes(b"x")
+    monkeypatch.setattr(local_app, "_video_duration_s", lambda _p: 1403.0)
+    monkeypatch.setattr(local_app.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
+    try:
+        local_app.run_translation(video=video, checkpoint=ckpt, precision="int8")
+    except ValueError as exc:
+        assert "1403s" in str(exc) and "120s" in str(exc)
+    else:
+        raise AssertionError("long clip was not rejected")
+
+
 def test_build_demo_smoke():
     import pytest
 

@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSLATE = ROOT / "scripts" / "translate_long_video.py"
+MAX_CLIP_SECONDS = 120.0
 
 SAFETY = (
     "**Research preview — outputs are often wrong.** This is not an interpreter and "
@@ -52,6 +53,19 @@ def _video_path(value) -> Path | None:
         return Path(value[0])
     found = getattr(value, "path", None) or getattr(value, "name", None)
     return Path(found) if found else None
+
+
+def _video_duration_s(path: str | Path) -> float | None:
+    """Return clip duration in seconds when OpenCV can read it."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(path))
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        frames = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+        return frames / fps if fps > 0 and frames > 0 else None
+    finally:
+        cap.release()
 
 
 def build_translation_command(
@@ -123,6 +137,7 @@ def run_translation(
     flag_story_leaks: bool = True,
     smart_segment: bool = False,
     timeout_s: int = 1800,
+    max_clip_seconds: float = MAX_CLIP_SECONDS,
 ) -> dict:
     """Run the local CLI and return transcript/SRT/status for the UI."""
     video_path = _video_path(video)
@@ -131,6 +146,13 @@ def run_translation(
     checkpoint_path = Path(checkpoint)
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"checkpoint not found: {checkpoint_path}")
+    if max_clip_seconds > 0:
+        duration = _video_duration_s(video_path)
+        if duration is not None and duration > max_clip_seconds:
+            raise ValueError(
+                f"This clip is {duration:.0f}s, but the local preview accepts at most "
+                f"{max_clip_seconds:.0f}s. Trim it to a shorter clip and upload again."
+            )
     outdir = Path(tempfile.mkdtemp(prefix="asl_local_app_"))
     prefix = outdir / "transcript"
     cmd = build_translation_command(
@@ -140,7 +162,13 @@ def run_translation(
         smart_segment=smart_segment,
     )
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s)
+    try:
+        proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Translation exceeded the {timeout_s}s time limit. "
+            "Trim the clip to a shorter span and try again."
+        ) from exc
     elapsed = time.monotonic() - t0
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip()[-1600:]
@@ -162,7 +190,12 @@ def run_translation(
     }
 
 
-def build_demo(*, checkpoint: str | Path, prebuilt_int8: str | Path | None = None):
+def build_demo(
+    *,
+    checkpoint: str | Path,
+    prebuilt_int8: str | Path | None = None,
+    max_clip_seconds: float = MAX_CLIP_SECONDS,
+):
     """Construct the Gradio Blocks UI (imported lazily so tests need not install Gradio)."""
     import gradio as gr
 
@@ -175,6 +208,7 @@ def build_demo(*, checkpoint: str | Path, prebuilt_int8: str | Path | None = Non
                 video=video, checkpoint=ckpt, prebuilt_int8=prebuilt,
                 precision=precision, min_confidence=float(min_confidence),
                 flag_story_leaks=bool(flag_story_leaks), smart_segment=bool(smart_segment),
+                max_clip_seconds=max_clip_seconds,
             )
             return result["status"], result["transcript"], result["srt_path"]
         except Exception as exc:
@@ -198,7 +232,8 @@ def build_demo(*, checkpoint: str | Path, prebuilt_int8: str | Path | None = Non
                     flag_story = gr.Checkbox(value=True, label="Flag known storybook leaks")
                     smart_seg = gr.Checkbox(value=False, label="Pause-based segmentation (experimental)")
                 button = gr.Button("Translate locally", variant="primary")
-                gr.Markdown("Clips under ~60 seconds work best in this preview. Long videos can take minutes.")
+                limit = f"{max_clip_seconds:.0f}s" if max_clip_seconds > 0 else "no limit"
+                gr.Markdown(f"**Preview limit: {limit}**. Under ~60 s is fastest; trim longer videos first.")
             with gr.Column(scale=1):
                 status = gr.Markdown("Upload a clip and press **Translate locally**.")
                 transcript = gr.Textbox(label="Transcript with timestamps", lines=14, interactive=False)
@@ -218,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--max-clip-seconds", type=float, default=MAX_CLIP_SECONDS,
+                        help="Reject clips longer than this before processing (0 = no limit)")
     args = parser.parse_args(argv)
     cp = Path(args.checkpoint)
     if not cp.is_file():
@@ -225,7 +262,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.prebuilt_int8 and not Path(args.prebuilt_int8).is_file():
         raise SystemExit(f"pre-quantized checkpoint not found: {args.prebuilt_int8}")
     try:
-        demo = build_demo(checkpoint=cp, prebuilt_int8=args.prebuilt_int8 or None)
+        demo = build_demo(
+            checkpoint=cp, prebuilt_int8=args.prebuilt_int8 or None,
+            max_clip_seconds=args.max_clip_seconds,
+        )
     except ImportError as exc:
         raise SystemExit("Gradio is not installed. Run: pip install -e '.[rtmpose,app]'") from exc
     demo.queue(default_concurrency_limit=1)
