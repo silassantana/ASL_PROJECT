@@ -94,3 +94,41 @@ CPU student likely needs YouTube-ASL and/or teacher distillation from MoGloss.
   are hard" from "20k/8 epochs is too little", and evaluate the H2S-only best
   checkpoint on the full 2,342 test. Do not launch a longer training run until
   that control is checked.
+
+## Follow-up checks (2026-12-22, Colab T4 `compact_checks`)
+
+### Check 1 — H2S-only student on full official How2Sign `test` (`2,342` clips)
+
+Evaluated `h2s_compact_best.pt` (epoch 7) with `beams=4`, seed `42`, and
+per-clip raw 207-d feature ablations (`none`, `shuffle`, `zero`) applied before
+standardization (matching MoGloss ablation semantics):
+
+| Ablation | n | Norm BLEU-4 | Norm BLEU-1 | WER | SacreBLEU-13a B4 | LenR | Unique | Time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`none` (real)** | 2,342 | 0.78 | 6.11 | 98.02% | 0.80 | 0.48 | **13** | 148.2 s |
+| **`shuffle`** | 2,342 | 0.78 | 6.26 | 97.75% | 0.80 | 0.48 | **11** | 104.0 s |
+| **`zero`** | 2,342 | 0.00 | 0.00 | 99.03% | 0.00 | 0.06 | **1** | 26.7 s |
+
+Findings:
+- Reproduces the compact paper's H2S-only 0.82 reference (`0.80` `sacreBLEU-13a`).
+- **Zero temporal sensitivity** (`none == shuffle == 0.78`) and **severe mode
+  collapse** (`13/2,342` unique outputs real; `1/2,342` zeroed).
+- Note: aggregate stdout metrics captured; per-clip JSON was not downloaded
+  before Colab reclaimed the VM (can be regenerated later from
+  `D:\asl_data\distill_yt_pilot\backup\h2s_compact_best.pt`).
+
+### Check 2 — Human-caption YT control (partial; VM reclaimed)
+
+Fresh `train_compact_yt.py --targets human` (`20k` clips, seed `42`, identical
+8-epoch schedule to teacher run). Colab reclaimed the session after ~25 min
+without a kernel heartbeat (`188.90` compute units left, `0` active sessions).
+Captured epochs 1–3 only (no saved checkpoint):
+
+| Epoch | Human `val B4` | Human `val B1` | Human `WER` | Teacher `val B4` | Teacher `val B1` | Teacher `WER` |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.002 | 0.04 | 104.1% | 0.013 | 0.44 | 102.8% |
+| 2 | 0.056 | 2.87 | 102.9% | **0.121** | 3.86 | 103.4% |
+| 3 | **0.110** | **5.17** | **102.0%** | 0.037 | 1.25 | 98.9% |
+
+Lesson: keep a ≤10-min `colab exec` heartbeat on long detached T4 jobs so
+Colab's idle-kernel watchdog does not reclaim active GPU subprocesses.
