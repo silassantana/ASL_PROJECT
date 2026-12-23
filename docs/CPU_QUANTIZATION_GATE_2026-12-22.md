@@ -191,3 +191,24 @@ Artifacts: `D:\asl_data\mogloss_full_test_int8.json` (and `.jsonl`),
   `Get-FileHash -Algorithm SHA256 <path>`.
 - Load weights remain MoGloss CC-BY-NC-4.0 (Track A, non-commercial); the
   pickled wrapper does not change the upstream license.
+
+### Full-test reliability snapshot — int8, 2,342 clips
+
+Read-only analysis of the saved int8 full-test predictions (no new inference).
+`mean_token_prob` is available in this run; fp32 full-test confidence was not
+recorded, so this table is int8-only. Thresholds were already chosen on CSK and
+validated on the 63-span val set; this is a post-hoc full-test check.
+
+| `mean_token_prob` ≥ | kept (coverage) | B4 | B1 | WER | quote artifacts |
+|---:|---:|---:|---:|---:|---:|
+| 0 (all) | 2342/2342 (100%) | 10.57 | 30.01 | 97.5% | 13 |
+| 0.40 | 2252/2342 (96.2%) | 10.73 | 30.38 | 97.1% | 13 |
+| **0.45** | **2044/2342 (87.3%)** | **11.23** | 31.41 | 95.8% | 10 |
+| 0.50 | 1732/2342 (74.0%) | 12.26 | 33.29 | 93.4% | 5 |
+| 0.60 | 896/2342 (38.3%) | 17.21 | 39.96 | 83.9% | 3 |
+
+Failure-mode counts (raw outputs, no quote cleanup): int8 13 quote artifacts /
+0 story leaks / 0 empty / 2,269 unique raw outputs; fp32 14 / 0 / 0 / 2,256.
+The known story-leak problem is a CSK/domain phenomenon in these runs, not a
+H2S-test failure mode. The threshold remains opt-in; `p≥0.45` costs 12.7%
+coverage in-domain while raising B4 by 0.66.
