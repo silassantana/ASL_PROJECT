@@ -1,0 +1,125 @@
+{
+  "probe": "SHuBERT (ShesterG/SHuBERT) zero-shot probes on H2S 5-val and CSK 156",
+  "date": "2026-12-23",
+  "notes": [
+    "All SHuBERT numbers in docs/MULTIMODAL_PROBES_2026-12-23.md come from the 24 fps checkpoint-11625 run whose results JSON is listed under artifacts.",
+    "checkpoint-11625 is a GSL fine-tune (config._name_or_path / trainer_state.best_model_checkpoint) of an unpublished YouTube-ASL translation base checkpoint-184000. See checkpoint_184000_availability.",
+    "MIT is the license tag on the HF model repo (empty model card); the GitHub README says 'primarily under the MIT license'. Upstream weights (ByT5, DINOv2) and training-data terms were NOT independently audited here."
+  ],
+  "shubert": {
+    "model_repo": "ShesterG/SHuBERT",
+    "model_repo_revision_sha": "578a0233e770c8ce4dc75d859b91fdea7c34f5aa",
+    "model_repo_last_modified": "2025-07-12T16:27:53.000Z",
+    "space_repo": "ShesterG/TTIC-SHuBERT-ASLVideo-to-EnglishText",
+    "space_repo_revision_sha": "69d3d77aa4a4fec89048f5417d44fa717e36f6f8",
+    "space_repo_last_modified": "2025-07-12T22:34:35.000Z",
+    "license_tag_hf": "mit",
+    "checkpoint": "models/checkpoint-11625",
+    "config_name_or_path": "/share/data/pals/shester/translation/signlang-hf-translation-2/_outputs/yasl_shubertfinetune_layer0nosoftmax_byt5_4stream/checkpoint-184000",
+    "trainer_state": {
+      "global_step": 11625,
+      "epoch": 30.02064849169221,
+      "best_metric": 29.97126821077391,
+      "best_model_checkpoint": "/share/data/pals/shester/translation/signlang-hf-translation-2/_outputs/gsl_merged_sentencesindependent_test/checkpoint-11625"
+    },
+    "weight_files": {
+      "models/checkpoint-11625/pytorch_model.bin": {"bytes": 2683976334, "sha256": "cb605058abf7fd50b80f055fe8a6e271ed64f04ef7b1b450c7a364f88495526a"},
+      "models/byt5_base/pytorch_model.bin": {"bytes": 2326696954, "sha256": "4651bb6e44016ece08e5c614478da3c6b919191019764d7a43ff78d586e254a6"},
+      "models/dinov2face.pth": {"bytes": 112850895, "sha256": "ebf07e5720a2ccbee559a89f2a8afd7b85ba14bf9ff156842cefb3de5be59bcb"},
+      "models/dinov2hand.pth": {"bytes": 112850895, "sha256": "c6ffaf9fbf57b906a5f288b8dbbbeb8651a5cf7a37623fa284cb8e56bf640d85"}
+    },
+    "space_code_files": ["inference.py", "shubert.py", "body_features.py", "crop_face.py", "crop_hands.py", "dinov2_features.py", "attention.py", "block.py"],
+    "code_patches_applied_at_runtime": [
+      "attention.py and block.py from the Space copied over the torch.hub cached facebookresearch/dinov2 layers (same as the successful 24 fps run).",
+      "sys.path gets fairseq v0.12.2 pure-Python source ahead of site-packages; fairseq was NOT pip-installed."
+    ]
+  },
+  "checkpoint_184000_availability": {
+    "published": false,
+    "checked_on": "2026-12-23",
+    "where_checked": [
+      "https://huggingface.co/api/models/ShesterG/SHuBERT/tree/main?recursive=true -> only models/checkpoint-11625 and models/checkpoint_836_400000.pt",
+      "https://huggingface.co/api/models?search=SHuBERT&limit=100 -> only ShesterG/SHuBERT (other hits are unrelated speech S-HuBERT models)",
+      "https://api.github.com/repos/ShesterG/SHuBERT/contents/ and /releases -> no weights and no releases",
+      "https://huggingface.co/spaces/ShesterG/TTIC-SHuBERT-ASLVideo-to-EnglishText/raw/main/app.py -> shubert_model_path = checkpoint_836_400000.pt (pretrained encoder) and slt_model_checkpoint = checkpoint-11625",
+      "https://drive.google.com/drive/folders/1aOZEkENp2B-5sRq5F67dYsirnHwsFjKV (SHuBERT_ckpts) HTML -> checkpoint_836_400000 present; no checkpoint-184000 filename, no checkpoint-11625 filename"
+    ],
+    "conclusion": "checkpoint-184000 is referenced only as config._name_or_path (a private /share/data path). It is not published in the model repo, the Space, GitHub releases, or the authors' linked Drive folder. The only other published checkpoint is checkpoint_836_400000.pt, which the Space loads as the SHuBERT encoder (not a translation checkpoint). No 184000 evaluation was possible."
+  },
+  "runtime": {
+    "colab_session": "probe_shub (stopped 2026-12-23); ablation session shub_fps_ablation",
+    "colab_gpu": "Tesla T4",
+    "python": "3.10 (micromamba env at /content/shubert_env)",
+    "torch": "2.2.0+cu121",
+    "torchvision": "0.17.0+cu121",
+    "transformers": "4.30.2",
+    "tokenizers": "0.13.3",
+    "numpy": "1.24.3",
+    "fairseq": "v0.12.2 source (git clone --depth 1 --branch v0.12.2)",
+    "opencv": "opencv-python-headless==4.11.0.86",
+    "einops": "0.8.0",
+    "decord": "0.6.0",
+    "other": "protobuf 4.25.x, omegaconf 2.0.6, hydra-core 1.0.7, regex, sacrebleu, bitarray, cffi, portalocker"
+  },
+  "probe_24fps_run": {
+    "script": "scripts/probes/shubert/run_shubert_gpu.py (stride 1, ctrl_every 4)",
+    "decode": {"num_beams": 4, "max_length": 256, "max_faces": 1, "max_hands": 2},
+    "elapsed_s": {"h2s_5val": 327.4, "csk_156": 841.0, "model_load": 26.5},
+    "artifacts": {
+      "D:/asl_data/samples/shubert_24fps_results.json": {"bytes": 104714, "sha256": "d2fbf115fd351b624e9ae347859d0f5d0b0343fe7b6a3fe642a528595733e4cb"},
+      "D:/asl_data/samples/shubert_h2s24_landmarks.pkl.gz": {"bytes": 3846455, "sha256": "140fa7ee90cde866611caf878a87c1906d92acf4b49f728603d639027c919d78", "frames": 12190, "clips": 63},
+      "D:/asl_data/samples/shubert_landmarks_24fps.pkl.gz": {"bytes": 7758440, "sha256": "14d3c8ed26788db463198bc9dad4260be683f9372e9ae56fafc2ff182c882a3f", "frames": 30621, "clips": 156}
+    },
+    "note": "The CSK landmark pickle contains ONLY csk_156 (156 clips). The H2S pickle contains only h2s_5val (63 clips); it was extracted on arch with extract_landmarks_ffmpeg.py, CSK on Windows with extract_landmarks_cv2.py."
+  },
+  "fps_ablation": {
+    "date": "2026-12-23",
+    "session": "shub_fps_ablation (T4); created and stopped; 0 active sessions after; balance reading 184.39 units",
+    "design": "same cached 24 fps landmarks + same 24 fps 640x360 clips; stride 2 drops every 2nd frame from BOTH RGB and landmarks; no shuffle/zero controls (ctrl-every 100000); beam4 max_length256; no retraining",
+    "arms": {
+      "24fps": {"json": "D:/asl_data/samples/shubert_24fps_results.json", "sha256": "d2fbf115fd351b624e9ae347859d0f5d0b0343fe7b6a3fe642a528595733e4cb", "note": "original probe run (with controls); used for the 24 fps column"},
+      "12fps": {"json": "D:/asl_data/samples/shubert_ablation_12fps.json", "bytes": 101508, "sha256": "37be3945d06a4eed7bfc0f2746e6bb5fac81755ed53d40c2459d3566b4eb3fe2", "elapsed_s": {"h2s_5val": 188.1, "csk_156": 453.6, "total": 668.2}}
+    },
+    "summary_json": {"path": "D:/asl_data/samples/shubert_fps_ablation_summary.json", "bytes": 5623, "sha256": "194390bc44566d06e4bfbe637e7fcd0d0bc5df3102a1dcfb4c03dc48b7bc4a91"},
+    "key_results_raw_text": {
+      "h2s_5val": {"24fps": {"bleu": 8.66, "bleu_1": 33.13, "wer": 0.8208}, "12fps": {"bleu": 9.43, "bleu_1": 34.03, "wer": 0.7746}, "delta_bleu_12_minus_24": 0.77, "bootstrap_delta_bleu_ci95": [-2.00, 3.55], "p_delta_bleu_gt_0": 0.71},
+      "csk_156": {"24fps": {"bleu": 3.54, "bleu_1": 17.45, "wer": 1.0741}, "12fps": {"bleu": 3.25, "bleu_1": 15.62, "wer": 0.9793}, "delta_bleu_12_minus_24": -0.29, "bootstrap_delta_bleu_ci95": [-0.98, 0.36], "p_delta_bleu_gt_0": 0.18}
+    },
+    "note": "A stride-1 (24 fps) rerun also ran in the same session: 1069.3 s, H2S B4 8.66/B1 33.13, CSK B4 3.54/B1 17.44 (matched the original aggregates), but its JSON was accidentally not downloaded before the T4 session was stopped; it is therefore not archived and no prediction-level equality check is possible. The tables use the original 24 fps JSON. Details: docs/SHUBERT_FPS_ABLATION_2026-12-23.md."
+  },
+  "local_cpu_bench": {
+    "date": "2026-12-23",
+    "script": "scripts/probes/shubert/bench_cpu_one_clip.py",
+    "clip": "H2S 5-val bUFsn9GQsCg-8-rgb_front idx 12, 81.2-82.82 s, 39 frames, 24.0 fps, 640x360",
+    "machine": "Intel Core i7-8565U (4 cores / 8 logical), 15.9 GB RAM, no CUDA",
+    "threads": 4,
+    "device": "cpu",
+    "decode": {"num_beams": 4, "max_length": 256},
+    "environment": {
+      "python": "3.10.22 (uv-managed venv D:/asl_checkpoints/shubert/cpu_env)",
+      "torch": "2.2.0+cpu",
+      "transformers": "4.30.2",
+      "numpy": "1.26.4 (mediapipe install upgraded it from 1.24.3; the GPU run used 1.24.3)",
+      "mediapipe": "0.10.21",
+      "opencv": "4.11.0",
+      "decord": "0.6.0",
+      "fairseq": "v0.12.2 source (D:/asl_checkpoints/shubert/fairseq_src)"
+    },
+    "timings_s": {
+      "mediapipe_landmarks": 6.645,
+      "model_load": 91.253,
+      "crops_and_pose": 0.216,
+      "dino_features_3_streams": 19.349,
+      "byt5_beam4_generate": 7.444,
+      "total_wall_including_load": 130.542,
+      "warm_per_clip_excluding_load": 33.654,
+      "realtime_factor": 20.71
+    },
+    "peak_working_set_mb": 6041.77,
+    "pred": "It s just a cute idea.",
+    "ref": "Right now, it's just a very cute idea.",
+    "pred_identical_to_gpu_24fps_baseline": true,
+    "artifact": {"path": "D:/asl_data/samples/shubert_cpu_bench.json", "bytes": 1264, "sha256": "072e8dc34cbb6ab9336bf5a2c473fd57c63b650c7466ae791d7701daee555986"},
+    "caveat": "One 1.625 s clip, 4 threads, warm OS caches not guaranteed; not a throughput benchmark. Inference is ~20.7x real time on this box for this short clip, plus a one-time ~91 s model load; a 76 s clip would be far slower than the shipped MoGloss app (~4 min)."
+  }
+}
