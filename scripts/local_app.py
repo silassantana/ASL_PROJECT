@@ -77,8 +77,12 @@ def build_translation_command(
     prebuilt_int8: str | Path | None = None,
     min_confidence: float = 0.45,
     flag_story_leaks: bool = True,
-    smart_segment: bool = False,
+    smart_segment: bool = True,
+    max_seg_s: float = 20.0,
     num_beams: int = 4,
+    max_new_tokens: int = 96,
+    no_repeat_ngram_size: int = 3,
+    repetition_penalty: float = 1.2,
     python: str | None = None,
 ) -> list[str]:
     """Build the exact translate_long_video.py invocation used by the app."""
@@ -104,11 +108,14 @@ def build_translation_command(
         "--min-confidence", f"{min_confidence:.3f}",
         "--abstain-mode", "prefix",
         "--num-beams", str(int(num_beams)),
+        "--max-new-tokens", str(int(max_new_tokens)),
+        "--no-repeat-ngram-size", str(int(no_repeat_ngram_size)),
+        "--repetition-penalty", f"{float(repetition_penalty):.2f}",
     ]
     if flag_story_leaks:
         cmd.append("--flag-story-leaks")
     if smart_segment:
-        cmd.append("--smart-segment")
+        cmd.extend(["--smart-segment", "--max-seg-s", f"{float(max_seg_s):g}"])
     if use_on_the_fly_quantization:
         cmd.append("--cpu-quantize")
     return cmd
@@ -135,7 +142,11 @@ def run_translation(
     precision: str = "int8",
     min_confidence: float = 0.45,
     flag_story_leaks: bool = True,
-    smart_segment: bool = False,
+    smart_segment: bool = True,
+    max_seg_s: float = 20.0,
+    max_new_tokens: int = 96,
+    no_repeat_ngram_size: int = 3,
+    repetition_penalty: float = 1.2,
     timeout_s: int = 1800,
     max_clip_seconds: float = MAX_CLIP_SECONDS,
 ) -> dict:
@@ -159,7 +170,10 @@ def run_translation(
         video=video_path, checkpoint=checkpoint_path, output_prefix=prefix,
         precision=precision, prebuilt_int8=prebuilt_int8,
         min_confidence=min_confidence, flag_story_leaks=flag_story_leaks,
-        smart_segment=smart_segment,
+        smart_segment=smart_segment, max_seg_s=max_seg_s,
+        max_new_tokens=max_new_tokens,
+        no_repeat_ngram_size=no_repeat_ngram_size,
+        repetition_penalty=repetition_penalty,
     )
     t0 = time.monotonic()
     try:
@@ -233,7 +247,10 @@ def build_demo(
                         label="Mark [uncertain] below mean_token_prob",
                     )
                     flag_story = gr.Checkbox(value=True, label="Flag known storybook leaks")
-                    smart_seg = gr.Checkbox(value=False, label="Pause-based segmentation (experimental)")
+                    smart_seg = gr.Checkbox(
+                        value=True,
+                        label="Pause-based segmentation (max 20s; uncheck for fixed 6s)",
+                    )
                 button = gr.Button("Translate locally", variant="primary")
                 limit = f"{max_clip_seconds:.0f}s" if max_clip_seconds > 0 else "no limit"
                 gr.Markdown(

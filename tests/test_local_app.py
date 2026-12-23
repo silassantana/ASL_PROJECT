@@ -32,6 +32,11 @@ def test_build_translation_command_prebuilt_int8_and_fp32(tmp_path):
     )
     assert str(pre) in cmd and str(raw) not in cmd
     assert "--cpu-quantize" not in cmd
+    assert "--smart-segment" in cmd
+    assert cmd[cmd.index("--max-seg-s") + 1] == "20"
+    assert cmd[cmd.index("--max-new-tokens") + 1] == "96"
+    assert cmd[cmd.index("--no-repeat-ngram-size") + 1] == "3"
+    assert cmd[cmd.index("--repetition-penalty") + 1] == "1.20"
 
     cmd_fp32 = build_translation_command(
         video="clip.mp4", checkpoint=raw, output_prefix="out",

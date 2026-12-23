@@ -43,13 +43,38 @@ produced a slightly different 17.96 span B4 vs the earlier 17.75).
   sentence-boundary errors and length inflation; the model still makes real
   semantic errors even with oracle boundaries.
 
-## App-default decision — not flipped yet
+## App-settings confirmation (int8) — default flipped to `smart-20 + rep/96`
 
-The A/B deliberately used the **oracle decode** and disabled abstention to
-isolate segmentation. `scripts/local_app.py` currently uses int8, no-repeat 0 /
-rep 1.0, `min_hand_frac=0.25`, and `min_confidence=0.45`. Those differences
-could change the ranking, so I have **not** changed the app default from fixed
-6 s. **Next check:** run just fixed-6 and smart-20 under the app's actual
-settings (int8 prequantized checkpoint + confidence gating) and flip the app
-default only if smart-20 still wins. No retraining is implied or started by
-this A/B.
+Re-ran `fixed 6 s` vs `smart max 20 s` under the **actual local-app settings**:
+pre-quantized `all_data_perchannel_int8.pt`, CPU, `min_hand_frac=0.25`,
+`min_confidence=0.45`, `--flag-story-leaks`, `beams=4` (scoring with
+`--abstain-mode keep` so stream metrics stay un-prefixed; abstained counts noted
+separately). Added a third arm with anti-repetition and longer token budget for
+20 s multi-sentence spans (`--no-repeat-ngram-size 3 --repetition-penalty 1.2
+--max-new-tokens 96`).
+
+| Arm | segs | abstained | stream B4 | stream B1 | stream WER | Tok-F1 | LenR | Time (5 vids) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `app_fixed6` (old default) | 106 | 2 | 13.87 | 43.98 | 112.30% | 56.58% | 1.448 | 245 s |
+| `app_smart20` (`no_rep=0, rep=1.0, max=64`) | 33 | 0 | 19.69 | 54.56 | 85.30% | 58.08% | 1.078 | 230 s |
+| **`app_smart20_rep96`** (`no_rep=3, rep=1.2, max=96`) | **33** | **1** | **20.62** | **59.53** | **81.34%** | **59.02%** | **1.014** | **215 s** |
+
+Per-video `app_fixed6` → `app_smart20_rep96`:
+- `DwlVtUKfv3s-5-rgb_front` (tennis): `B4 18.86 → 32.31`, `WER 94.8% → 59.3%`,
+  `lenR 1.38 → 0.99` (`"working with your dog"`, `"seatbelt"`, and `"squat"`
+  all gone).
+- `Eh2AVkAQsxI-5-rgb_front` (hair): `B4 19.60 → 26.48`, `WER 85.0% → 68.4%`.
+- `bb1Z5dw4N-s-8-rgb_front` (speaking): `B4 14.34 → 16.94`, `WER 120.5% → 69.2%`.
+- `bUFsn9GQsCg-8-rgb_front` (feral cats): `B4 9.88 → 7.56`, `WER 91.0% → 84.1%`.
+- `_7uBzSGPQis-5-rgb_front` (posture): `B4 3.76 → 7.04`, `WER 243.8% → 168.5%`.
+
+Every single video improved in WER (`−7` to `−75` pts); overall
+`app_smart20_rep96` gained **`+6.75` stream B4**, **`−31.0` pts stream WER**,
+brought `length_ratio` from `1.448` to `1.014`, and ran **12% faster**.
+
+**Decision:** flipped `scripts/local_app.py` defaults to `smart_segment=True`,
+`max_seg_s=20.0`, `max_new_tokens=96`, `no_repeat_ngram_size=3`, and
+`repetition_penalty=1.2` (users can still uncheck pause-based segmentation for
+fixed 6 s). Artifacts: `D:\asl_data\h2s_seg_ab\app_confirm\`
+(`app_confirm_scores.json`, `run_app_seg_confirm.py`, SRTs/JSONs). No
+retraining is implied or started.
