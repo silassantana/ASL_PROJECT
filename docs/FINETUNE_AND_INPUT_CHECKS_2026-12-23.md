@@ -48,6 +48,27 @@ specific errors persist or change into new ones ("dribble", "reeking"). This is
 one clip / 7 spans, and 24 fps is out-of-distribution to a model trained at
 12 fps. Not worth adopting or spending on before broader evidence.
 
+## Arch GPU confirmation
+
+After the arch NVIDIA driver was restored, both checks were rerun on the 940MX
+(PyTorch 2.6.0+cu126, CUDA true) with the same features and decoder. The
+ordering is unchanged; exact metrics shift slightly from CPU/GPU numerics.
+Arch artifacts: `/home/silass/asl_data/check_model_levers_gpu/gpu_results.json`
+(copy in `D:\asl_data\check_model_levers\gpu_results.json`).
+
+| Arm | span B4 | stream B4 | stream WER |
+|---|---:|---:|---:|
+| H2S 5-val all_data | 17.96 | 19.60 | 71.76% |
+| H2S 5-val finetune_how2sign | **18.78** | **21.14** | **69.53%** |
+| CSK 156 all_data | **4.38** | **8.95** | **86.75%** |
+| CSK 156 finetune_how2sign | 3.40 | 7.81 | 96.15% |
+| Dwl 12 fps/360p | **29.47** | 30.48 | **53.33%** |
+| Dwl 12 fps/720p | 28.54 | 29.99 | 53.33% |
+| Dwl 24 fps/720p | 29.71 | **33.19** | 55.56% |
+
+The GPU rerun confirms: pure How2Sign fine-tuning loses too much CSK, and more
+pixels/fps does not give a consistent gain. Keep `all_data.pt`.
+
 **Next:** multi-domain continued training / LoRA on `all_data.pt` with
 YouTube-ASL + STEM + How2Sign mixed, then evaluate both How2Sign and CSK. The two
 cheap levers (pure in-domain fine-tune, more pixels/fps) do not pass the gate;
