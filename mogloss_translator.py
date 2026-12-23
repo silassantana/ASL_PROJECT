@@ -14,6 +14,7 @@ License notice:
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 import math
 import re
 from pathlib import Path
@@ -29,6 +30,26 @@ _STORY_LEAK_RE = re.compile(
     r"\b(?:said\s+(?:mr|mrs|ms|miss)\.|wonka|teavee|little old lady)\b",
     re.IGNORECASE,
 )
+_QUANTIZED_FORMAT = "mogloss_cpu_per_channel_int8_v1"
+
+
+@contextmanager
+def _mha_fastpath_disabled():
+    """Temporarily disable nn.MultiheadAttention's fast path (see quantized encoder)."""
+    mha = getattr(torch.backends, "mha", None)
+    getter = getattr(mha, "get_fastpath_enabled", None)
+    setter = getattr(mha, "set_fastpath_enabled", None)
+    if getter is None or setter is None:
+        yield
+        return
+    previous = bool(getter())
+    if previous:
+        setter(False)
+    try:
+        yield
+    finally:
+        if previous:
+            setter(True)
 
 
 def has_quote_artifact(text: str) -> bool:
@@ -141,10 +162,15 @@ class MoGlossTranslator(nn.Module):
         else:
             self.t5 = T5ForConditionalGeneration(T5Config.from_pretrained(t5_name))
         self.proj = nn.Linear(d, int(self.t5.config.d_model))
+        # Set by quantize_mogloss_translator(): quantized Linear exposes
+        # .weight as a method, which breaks nn.MultiheadAttention's fast path.
+        self._quantized_encoder = False
 
     def _encode_to_t5(self, x: torch.Tensor, mask: torch.Tensor):
-        normed = (x - self.mu) / self.sd
-        h = self.proj(self.enc.encode(normed, mask))
+        ctx = _mha_fastpath_disabled() if getattr(self, "_quantized_encoder", False) else nullcontext()
+        with ctx:
+            normed = (x - self.mu) / self.sd
+            h = self.proj(self.enc.encode(normed, mask))
         return self.t5.encoder(
             inputs_embeds=h,
             attention_mask=mask.long(),
@@ -285,11 +311,18 @@ def load_mogloss_translator(
     device: str | torch.device = "cpu",
     *,
     t5_name: str = DEFAULT_T5_NAME,
+    quantize: bool = False,
 ) -> tuple[MoGlossTranslator, object, dict]:
-    """Load a MoGloss-format checkpoint and matching T5 tokenizer."""
+    """Load a MoGloss-format checkpoint and matching T5 tokenizer.
+
+    ``quantize=True`` enables opt-in per-channel dynamic int8 CPU inference.
+    The default (False) remains the exact fp32 checkpoint path.
+    """
     path = Path(checkpoint_path)
     if not path.is_file():
         raise FileNotFoundError(f"checkpoint not found: {path}")
+    if quantize and torch.device(device).type != "cpu":
+        raise ValueError("quantize=True requires a CPU device (dynamic int8 is CPU-only)")
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
     if not isinstance(ckpt, dict) or "model" not in ckpt or "config" not in ckpt:
         raise ValueError(f"{path} is not a MoGloss checkpoint (expected 'model' and 'config')")
@@ -304,10 +337,111 @@ def load_mogloss_translator(
     )
     model.load_state_dict(ckpt["model"], strict=True)
     model.to(device).eval()
+    if quantize:
+        model = quantize_mogloss_translator(model)
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(t5_name)
     return model, tokenizer, cfg
+
+
+def _has_quantized_linear(module: nn.Module) -> bool:
+    try:
+        from torch.ao.nn.quantized.dynamic.modules.linear import Linear as DynamicQuantLinear
+    except ImportError:
+        return False
+    return any(isinstance(m, DynamicQuantLinear) for m in module.modules())
+
+
+def quantize_mogloss_translator(
+    model: MoGlossTranslator,
+    *,
+    scope: str = "all",
+) -> MoGlossTranslator:
+    """Return a per-channel dynamic-int8 CPU copy/replacement of ``model``.
+
+    ``scope`` is ``"all"`` (MotionEncoder + T5), ``"encoder"``, or ``"t5"``.
+    Dynamic int8 quantization is CPU-only. Use fp32 (the default loader path)
+    as the quality reference; a pre-quantized checkpoint can be stored with
+    :func:`save_quantized_mogloss_translator` to avoid conversion at load time.
+    """
+    if not isinstance(model, MoGlossTranslator):
+        raise TypeError("quantize_mogloss_translator expects a MoGlossTranslator")
+    if scope not in ("all", "encoder", "t5"):
+        raise ValueError("scope must be 'all', 'encoder', or 't5'")
+    if any(p.device.type != "cpu" for p in model.parameters()):
+        raise ValueError("quantize_mogloss_translator is CPU-only")
+
+    from torch.ao.quantization import per_channel_dynamic_qconfig, quantize_dynamic
+
+    qconfig = {nn.Linear: per_channel_dynamic_qconfig}
+    if scope == "all":
+        qmodel = quantize_dynamic(model, qconfig)
+    else:
+        qmodel = model
+        if scope == "encoder":
+            qmodel.enc = quantize_dynamic(qmodel.enc, qconfig)
+        else:
+            qmodel.t5 = quantize_dynamic(qmodel.t5, qconfig)
+    qmodel.eval()
+    qmodel._quantized_encoder = scope in ("all", "encoder") and _has_quantized_linear(qmodel.enc)
+    return qmodel
+
+
+def save_quantized_mogloss_translator(
+    model: MoGlossTranslator,
+    path: str | Path,
+    *,
+    config: dict | None = None,
+    t5_name: str = DEFAULT_T5_NAME,
+) -> Path:
+    """Save a per-channel dynamic-int8 model for fast CPU reload.
+
+    The checkpoint is a pickled model (trusted local input only), not a raw
+    state_dict. Load it with :func:`load_quantized_mogloss_translator`.
+    """
+    if not isinstance(model, MoGlossTranslator) or not _has_quantized_linear(model):
+        raise ValueError("expected a quantized MoGlossTranslator")
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "format": _QUANTIZED_FORMAT,
+            "model": model,
+            "config": config or {},
+            "t5_name": t5_name,
+        },
+        out,
+    )
+    return out
+
+
+def load_quantized_mogloss_translator(
+    path: str | Path,
+    device: str | torch.device = "cpu",
+    *,
+    tokenizer=None,
+    t5_name: str = DEFAULT_T5_NAME,
+) -> tuple[MoGlossTranslator, object, dict]:
+    """Load a model saved by :func:`save_quantized_mogloss_translator`.
+
+    Pass ``tokenizer`` to avoid downloading the T5 tokenizer (useful in tests).
+    """
+    if torch.device(device).type != "cpu":
+        raise ValueError("quantized MoGloss checkpoints are CPU-only")
+    payload = torch.load(Path(path), map_location="cpu", weights_only=False)
+    if not isinstance(payload, dict) or payload.get("format") != _QUANTIZED_FORMAT:
+        raise ValueError(f"{path} is not a {_QUANTIZED_FORMAT} checkpoint")
+    model = payload["model"]
+    if not isinstance(model, MoGlossTranslator):
+        raise TypeError("quantized checkpoint does not contain a MoGlossTranslator")
+    model.to("cpu").eval()
+    model._quantized_encoder = _has_quantized_linear(model.enc)
+    if tokenizer is None:
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(payload.get("t5_name", t5_name))
+    return model, tokenizer, payload.get("config", {})
 
 
 def ablate_features(features: np.ndarray, mode: str = "none", seed: int = 42) -> np.ndarray:

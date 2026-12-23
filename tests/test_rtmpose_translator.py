@@ -160,3 +160,39 @@ def test_translate_features_with_scores_greedy_and_beam():
         assert isinstance(res["text"], str)
         assert res["sequence_score"] is not None
         assert 0.0 < res["mean_token_prob"] <= 1.0
+
+
+def test_quantized_cpu_roundtrip_and_fastpath_restore(tmp_path):
+    transformers = pytest.importorskip("transformers")
+    from mogloss_translator import (
+        MoGlossTranslator,
+        load_quantized_mogloss_translator,
+        quantize_mogloss_translator,
+        save_quantized_mogloss_translator,
+        translate_features,
+    )
+
+    t5_cfg = transformers.T5Config(
+        vocab_size=32, d_model=16, d_ff=32, num_layers=1, num_heads=2,
+        pad_token_id=0, eos_token_id=1, decoder_start_token_id=0,
+    )
+    model = MoGlossTranslator(din=FRAME_DIM, d=16, layers=1, heads=2, max_len=32, t5_config=t5_cfg)
+    model.eval()
+    qmodel = quantize_mogloss_translator(model)
+    assert qmodel._quantized_encoder is True
+
+    mha = getattr(torch.backends, "mha", None)
+    before = mha.get_fastpath_enabled() if mha is not None else None
+    feats = np.random.RandomState(4).randn(8, FRAME_DIM).astype(np.float32)
+    out = translate_features(qmodel, _DummyTokenizer(), feats, "cpu", num_beams=1, max_new_tokens=4)
+    assert out.startswith("tok_")
+    if mha is not None:
+        assert mha.get_fastpath_enabled() == before
+
+    path = tmp_path / "quantized.pt"
+    save_quantized_mogloss_translator(qmodel, path, config={"d": 16})
+    loaded, tok, cfg = load_quantized_mogloss_translator(path, tokenizer=_DummyTokenizer())
+    assert cfg == {"d": 16}
+    assert loaded._quantized_encoder is True
+    out2 = translate_features(loaded, tok, feats, "cpu", num_beams=1, max_new_tokens=4)
+    assert out2 == out

@@ -127,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Skip windows with fewer visible-hand frames than this fraction")
     parser.add_argument("--target-fps", type=float, default=12.0)
     parser.add_argument("--t5-model", default=DEFAULT_T5_NAME)
+    parser.add_argument("--cpu-quantize", action="store_true",
+                        help="Use opt-in per-channel dynamic int8 CPU inference (fp32 default)")
     parser.add_argument("--num-beams", type=int, default=4)
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--no-repeat-ngram-size", type=int, default=0,
@@ -184,7 +186,9 @@ def main(argv: list[str] | None = None) -> int:
         f"in {args.window_s:g}s windows on {device}",
         flush=True,
     )
-    model, tokenizer, cfg = load_mogloss_translator(args.checkpoint, device, t5_name=args.t5_model)
+    model, tokenizer, cfg = load_mogloss_translator(
+        args.checkpoint, device, t5_name=args.t5_model, quantize=args.cpu_quantize
+    )
     # Extract or load keypoints for the requested span once
     if args.features_in:
         t_pose0 = time.monotonic()

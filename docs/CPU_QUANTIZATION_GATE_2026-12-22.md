@@ -85,3 +85,79 @@ quantization, not the default.
   (Track A, non-commercial).
 - `torch.ao.quantization.quantize_dynamic` is deprecated in this PyTorch build
   (migrate to torchao for long-term code); it works here but pin the environment.
+
+## Follow-up: API integration, CSK, selective int8, and beams
+
+### Integration
+
+- `quantize_mogloss_translator(model, scope="all"|"encoder"|"t5")` implements
+  per-channel dynamic int8 and sets an internal `_quantized_encoder` flag.
+- `load_mogloss_translator(..., quantize=True)` is the opt-in path; **fp32 is
+  still the default**. `--cpu-quantize` exposes it in
+  `scripts/translate_long_video.py`.
+- The MHA fast-path disable is now a **scoped context manager** around the
+  encoder forward only, restoring the previous process setting afterwards.
+- `save_quantized_mogloss_translator` / `load_quantized_mogloss_translator`
+  round-trip a pre-quantized model. The saved per-channel int8 artifact is
+  `D:\asl_checkpoints\mogloss_cpu_int8\all_data_perchannel_int8.pt` (**0.74 GB**,
+  vs 1.59 GB fp32 checkpoint). Reload took **4.1 s**, RSS **1.52 GB**, and
+  generation worked without the fp32 model. It is a pickled model: trusted
+  local files only. The tokenizer is loaded by T5 name unless supplied.
+- Unit test added for quantized CPU inference, fast-path restoration and
+  save/load round-trip. **Full test suite: 100 passed**; ruff clean.
+
+### CSK 156 spans (the out-of-domain benchmark), beam 4
+
+Matched decoding: `max_new_tokens=64`, `no_repeat_ngram_size=3`,
+`repetition_penalty=1.2`, clean quotes, same `times` slicing as the saved fp32
+reference (first three spans reproduced the fp32 text exactly).
+
+| | fp32 | per-channel int8 |
+|---|---:|---:|
+| Norm BLEU-4 | **4.39** | 4.18 |
+| Norm BLEU-1 | 18.55 | **19.79** |
+| WER | **99.1%** | 100.4% |
+| unique | 156 | 156 |
+
+Grounding on CSK (all 156 spans):
+
+| Ablation | fp32 B4 | per-channel int8 B4 |
+|---|---:|---:|
+| none | 4.39 | **4.18** |
+| shuffle | 0.47 | 0.29 |
+| zero | 0.37 | 0.35 |
+
+The MoGloss advantage over Uni-Sign on CSK survives quantization: int8 loses
+only 0.21 B4 and retains strong none ≫ shuffle/zero ordering.
+
+### Selective int8 on the 30-clip H2S subset
+
+All 30-clip fp32 runs gave B4 15.97; per-channel int8:
+
+| Quantized part | B4 | RSS after run |
+|---|---:|---:|
+| full model | 15.93 | 1.24 GB |
+| T5 only (MotionEncoder fp32) | 17.13 | 2.48 GB |
+| MotionEncoder only (T5 fp32) | 16.90 | 2.16 GB |
+
+No single slice explains a quality loss; differences are within subset noise.
+Full per-channel remains the best memory/speed choice (`lm_head` alone was not
+tested separately). Selective runs were sequential and not used for timing.
+
+### Beam sweep — pre-quantized int8, 20 H2S test clips
+
+| beams | B4 | B1 | WER | mean s | median s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 9.60 | 28.32 | 102.6% | **1.82** | 1.90 |
+| 2 | 8.59 | 28.91 | 100.9% | 1.83 | 1.90 |
+| 4 | **9.98** | 27.47 | 100.0% | 2.41 | 2.01 |
+
+Beam 1 is ~25% faster than beam 4 with a modest B4 drop on this subset; beam 2
+did not improve. Keep beam 4 as the quality default until the full-test result.
+
+### Pending
+
+The full **2,342-clip** H2S int8 test is running detached on the local CPU
+(`D:\asl_data\mogloss_full_test_quant_eval.py` / `.jsonl` checkpoint); the CSK result
+above is the completed out-of-domain check. Full-test verification must finish
+before calling int8 verified for release.

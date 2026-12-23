@@ -36,7 +36,7 @@ landmark → English model.
 | Component | State | Notes |
 |---|---|---|
 | RTMPose `207`-d features (`rtmpose_features.py`) | Working | 69 COCO-WholeBody pts × `(x, y, conf)` matching Uni-Sign / MoGloss; translation/scale invariant |
-| MoGloss-compatible translator (`mogloss_translator.py`) | Working | Standalone MIT `MotionEncoder → Linear → T5-base` loader with `mu`/`sd` buffers; lazy `transformers` import |
+| MoGloss-compatible translator (`mogloss_translator.py`) | Working | Standalone MIT `MotionEncoder → Linear → T5-base` loader with `mu`/`sd` buffers; optional per-channel dynamic-int8 CPU mode (`quantize=True` or `--cpu-quantize`; fp32 default) |
 | Video / long-video / webcam CLIs (`scripts/translate_video.py`, `scripts/translate_long_video.py`, `scripts/live_translator_demo.py`) | Working (research) | Single-clip translation, pause-segmented `.srt`/`.txt`/`.json`, anti-repetition decoding, `--ablate-visual none\|zero\|shuffle` |
 | Canonical MediaPipe features (`pose_features.py`) | Working | `1,408`-d shoulder-centered, hand-shape, dropout-spike-free features (drops 351 dead padding dims) |
 | Contrastive Sign↔Text grounding (`train_contrastive.py`) | Working | Multi-positive InfoNCE vs frozen `all-MiniLM-L6-v2` + `real`/`zero`/`shuffle` retrieval eval |
@@ -124,6 +124,7 @@ python scripts/translate_long_video.py \
   --checkpoint checkpoints/mogloss/weights/mogloss/setting_b/translation/mmm_joint/all_data.pt \
   --smart-segment --no-repeat-ngram-size 3 --repetition-penalty 1.2 \
   --output-prefix outputs/transcript
+# Add --cpu-quantize for opt-in per-channel int8 CPU inference (fp32 remains default).
 
 # Live webcam demo (SPACE = record/translate, z = zero-input sanity check)
 python scripts/live_translator_demo.py \
@@ -218,7 +219,7 @@ meaningless. No trained translator is included.
 | `train_seq2seq.py`, `asl_metrics.py` | Landmark → English baseline, evaluation metrics and checkpoint contract |
 | `scripts/` | Video/long-video/webcam translators, evaluator, order-swap control, CPU smoke test |
 | `modal_baseline.py` | Optional Modal launcher for the baseline (requires explicit compute budget) |
-| `tests/`, `.github/workflows/ci.yml` | CPU tests (88 passing) and CI |
+| `tests/`, `.github/workflows/ci.yml` | CPU tests (100 passing) and CI |
 | `docs/GROUNDING_RESULTS_2026-12-22.md` | 270-video contrastive & `pose2t5` grounding results + live Uni-Sign / MoGloss comparison |
 | `docs/FAILED_APPROACHES.md` | What failed before the revival and why |
 | `docs/MOGLOSS_NAME_PILOT.md` | Shelved MoGloss/How2Sign name-selection pilot (null corrected v2 retrain) |
