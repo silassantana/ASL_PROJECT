@@ -77,6 +77,7 @@
     "date": "2026-12-23",
     "session": "shub_fps_ablation (T4); created and stopped; 0 active sessions after; balance reading 184.39 units",
     "design": "same cached 24 fps landmarks + same 24 fps 640x360 clips; stride 2 drops every 2nd frame from BOTH RGB and landmarks; no shuffle/zero controls (ctrl-every 100000); beam4 max_length256; no retraining",
+    "scope_limitation": "frame-drop from 24 fps tracking, NOT a fresh 12 fps MediaPipe pass; MediaPipe Holistic is stateful across frames, so a genuine 12 fps capture/tracking pipeline can behave differently",
     "arms": {
       "24fps": {"json": "D:/asl_data/samples/shubert_24fps_results.json", "sha256": "d2fbf115fd351b624e9ae347859d0f5d0b0343fe7b6a3fe642a528595733e4cb", "note": "original probe run (with controls); used for the 24 fps column"},
       "12fps": {"json": "D:/asl_data/samples/shubert_ablation_12fps.json", "bytes": 101508, "sha256": "37be3945d06a4eed7bfc0f2746e6bb5fac81755ed53d40c2459d3566b4eb3fe2", "elapsed_s": {"h2s_5val": 188.1, "csk_156": 453.6, "total": 668.2}}
@@ -117,6 +118,10 @@
       "realtime_factor": 20.71
     },
     "peak_working_set_mb": 6041.77,
+    "rss_after_model_load_mb": 6013.82,
+    "rss_after_features_mb": 3617.65,
+    "rss_final_mb": 3478.92,
+    "unbucketed_import_startup_s": 5.6,
     "pred": "It s just a cute idea.",
     "ref": "Right now, it's just a very cute idea.",
     "pred_identical_to_gpu_24fps_baseline": true,

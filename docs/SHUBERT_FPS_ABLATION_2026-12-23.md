@@ -26,6 +26,11 @@ Three checks were queued:
 - `run_shubert_gpu.py --stride 2` keeps **every 2nd frame in BOTH the RGB stream and the
   landmark sequence**, so the two stay aligned. `--stride 1` is the original path. Effective
   rate: 12.0 fps (H2S) and 11.988 fps (CSK).
+- **Scope limitation:** this is frame-drop from **24 fps tracking**, not a fresh 12 fps
+  MediaPipe pass. The earlier exploratory 12 fps path sampled frames *before* MediaPipe;
+  MediaPipe Holistic is stateful across frames, so a genuine 12 fps capture/tracking pipeline
+  can behave differently. This ablation tests whether keeping half of the 24 fps tracked
+  stream changes the outputs — not whether re-tracking at 12 fps is equivalent.
 - Decode unchanged: beam 4, `max_length=256`, no repetition penalty. **No shuffle/zero
   controls** in the ablation arms (`--ctrl-every 100000`); the original 24 fps JSON already
   has controls in it.
@@ -87,8 +92,10 @@ Per-video H2S 5-val B4 (mixed, n per video in brackets):
   - 12 fps frame-drop: `"The interpreter now refers me to using my current video and two closed captions again is the same."`
   - earlier write-up's 12 fps string: `"We're here today and we're here to show you how to continue working with the NAD Conference..."` (different path, not reproduced).
   Both current outputs are wrong in different ways; n=1 either way. The claim "SHuBERT
-  requires native 24 fps" is **not supported**. Equally, these data do not establish that
-  12 fps is as good — CIs are wide. Treat fps as a cost knob to measure, not a requirement.
+  requires native 24 fps" is **not supported by a 24→12 fps frame-drop**. Equally, these
+  data do not establish that 12 fps is as good — CIs are wide — and they say nothing about
+  a fresh 12 fps tracker (scope limitation above). Treat fps as a cost knob to measure, not
+  a requirement.
 - **Execution note (honesty):** the stride-1 24 fps rerun finished and its final aggregate
   numbers (`8.66 / 33.13`; `3.54 / 17.44`) matched the original probe exactly, but its JSON
   was not downloaded before the T4 was stopped, so it is not archived and a
@@ -145,12 +152,14 @@ not downloadable, so the planned "score 184000" arm could not be run. Only check
 | ByT5 beam-4 generation (24 new tokens) | 7.444 s |
 | **total wall including load** | **130.542 s** |
 | warm per-clip excluding load | **33.654 s** for a 1.625 s clip → **≈20.7× real time** |
-| peak working set | **6041.8 MB** (≈6.0 GB RSS; final 3.48 GB) |
+| peak working set | **6041.8 MB** (6013.8 MB already at end of model load; peak during features; **steady state after load ≈3.5–3.6 GB**, final 3478.9 MB) |
+| unbucketed import/startup | 5.6 s (130.542 − sum of the five stages) |
 
 The CPU prediction was **identical** to the GPU 24 fps baseline (`"It s just a cute idea."`),
 so this is the same pipeline, not a broken substitute. One clip is a feasibility signal, not
 a throughput benchmark; but it is enough to say the current CPU-only localhost app cannot
-swap in SHuBERT: ~34 s per 1.6 s clip, plus a ~91 s one-time load and ~6 GB RSS, versus the
+swap in SHuBERT: ~34 s per 1.6 s clip, plus a ~91 s one-time load and a ~6 GB peak / ~3.5 GB
+steady-state footprint (still ≈2.3× the int8 MoGloss reload RSS of 1.52 GB), versus the
 shipped MoGloss app at ~4 min for a 76 s clip (~1.5 GB RSS) with RTMPose taking the bulk.
 A 76 s clip would be on the order of 25–30 min by this linear scaling (not measured;
 generation on longer sequences could be worse). A GPU/service or much more work on
@@ -162,18 +171,22 @@ GPU output exactly for this span.
 
 ## 4. Decision after the cheap checks
 
-The cheap checks removed the two main cheap-action justifications: fps is not a hard
-requirement (12 fps is within noise and would halve landmark+DINO cost), and SHuBERT is not
-CPU-app viable (≈20× real time, 6 GB). `checkpoint-184000` cannot be scored. That leaves:
+The cheap checks removed the two main cheap-action justifications: frame-dropping 24→12 fps
+is within noise on this data (a fresh 12 fps tracker is untested, so fps remains a cost knob
+to measure), and SHuBERT is not CPU-app viable (≈20× real time; ~6 GB peak / ~3.5 GB
+steady). `checkpoint-184000` cannot be scored. That leaves:
 
 - **(a) Reference-free agreement / abstention.** Only worth a *small* first step **with no
   new compute**: take the existing 219 spans and test whether any reference-free signal
   (MoGloss `mean_token_prob`, SHuBERT sequence/beam score if it can be recomputed cheaply,
   inter-model agreement, output length/repetition) can pick the per-span winner better than
   always-MoGloss, using **leave-one-video-out over the 5 H2S videos**. Treat CSK (one video)
-  as descriptive only — tuning on it is not validation. If nothing clears that bar, close
-  fusion. Any "across multiple held-out videos" experiment needs new labelled videos first
-  and is not justified by the current oracle ceiling.
+  as descriptive only — tuning on it is not validation. **Interpretation guard:** H2S is
+  MoGloss's in-domain set (45 wins vs 15 for SHuBERT; 17.75 vs 8.66 B4), so that test is
+  stacked in favour of always-MoGloss. A negative there closes only *in-domain* fusion, not
+  the out-of-domain question; CSK (one video) cannot answer that either. The real bottleneck
+  is **multi-video out-of-domain evaluation** — more independent captioned ASL videos beyond
+  the single CSK video — before any fusion or model decision.
 - **(b) Bounded SHuBERT adapter.** Do **not** start it now. Zero-shot SHuBERT is below
   MoGloss on both sets, and a real attempt needs (i) SHuBERT's own full-H2S-test baseline —
   about 2,342 clips at 24 fps MediaPipe on local CPUs plus a T4 pass (hours, multiple compute

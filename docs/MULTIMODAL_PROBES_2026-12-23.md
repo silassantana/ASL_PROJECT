@@ -30,11 +30,13 @@ changes the shipped default (`all_data.pt`, `smart-20 + rep/96`).
 4. **"Requires 24 fps" was one span (csk#2, n=1).** The full-set frame-drop ablation is
    reported in [SHUBERT_FPS_ABLATION_2026-12-23.md](SHUBERT_FPS_ABLATION_2026-12-23.md)
    (the single-span observation below is kept for provenance, not as a conclusion).
-   **Result: no systematic collapse at 12 fps** — ΔB4 (12−24) `+0.77` on H2S
-   (95% CI `[−2.00, +3.55]`) and `−0.29` on CSK (`[−0.98, +0.36]`), and the original
-   csk#2 collapse string did not reproduce under this frame-drop pipeline. 12 fps is not
-   proven equal either, but fps is a cost knob, not a hard requirement; 24 fps doubles
-   MediaPipe landmark cost vs 12 fps.
+   **Result: no systematic collapse under 24→12 fps frame-drop** — ΔB4 (12−24) `+0.77` on
+   H2S (95% CI `[−2.00, +3.55]`) and `−0.29` on CSK (`[−0.98, +0.36]`), and the original
+   csk#2 collapse string did not reproduce under this frame-drop pipeline. **Scope:** this
+   drops every 2nd frame after 24 fps MediaPipe tracking; it is not a fresh 12 fps MediaPipe
+   pass (MediaPipe Holistic is stateful across frames), so a real 12 fps capture pipeline
+   remains untested. 12 fps is not proven equal either; fps is a cost knob, not a hard
+   requirement; 24 fps doubles MediaPipe landmark cost vs 12 fps.
 5. **License is a tag, not an audit.** The Hugging Face model repo is tagged `mit`, but its
    model card is empty (the README is 24 bytes); the GitHub repo README says the project is
    "primarily under the MIT license". Training data (YouTube-ASL base; GSL fine-tune) and
@@ -200,22 +202,25 @@ not published (see `scripts/probes/shubert/provenance.json`).
 
 The cheap zero-training checks are **done** (details:
 [SHUBERT_FPS_ABLATION_2026-12-23.md](SHUBERT_FPS_ABLATION_2026-12-23.md)):
-- full-set 12 vs 24 fps frame-drop ablation → **no systematic collapse at 12 fps** (H2S ΔB4
-  `+0.77`, 95% CI `[−2.00, +3.55]`; CSK `−0.29`, `[−0.98, +0.36]`); the original csk#2
-  collapse string did not reproduce under the frame-drop pipeline;
+- full-set 24→12 fps frame-drop ablation → **within noise** (H2S ΔB4 `+0.77`, 95% CI
+  `[−2.00, +3.55]`; CSK `−0.29`, `[−0.98, +0.36]`); the original csk#2 collapse string did
+  not reproduce under the frame-drop pipeline. **Scope:** frame-drop after 24 fps tracking,
+  not a fresh 12 fps MediaPipe pass (Holistic is stateful across frames);
 - `checkpoint-184000` → **not published** (cannot be scored);
 - one 1.625 s clip on local CPU → 130.5 s wall including a 91.3 s model load (33.7 s warm,
-  ≈20.7× real time), peak RSS 6041.8 MB; **not viable for the CPU-only app**. Its
-  prediction matched the GPU 24 fps baseline exactly.
+  ≈20.7× real time), peak RSS 6041.8 MB at load (~3.5 GB steady state); **not viable for
+  the CPU-only app**. Its prediction matched the GPU 24 fps baseline exactly.
 
 After those results:
 1. **Reference-free agreement/abstention** — if any next step is taken, first do a
    zero-compute feasibility check on the existing 219 spans using **leave-one-video-out over
    the 5 H2S videos** (CSK's single video is descriptive only). Signals: MoGloss
    `mean_token_prob`, SHuBERT sequence/beam score, inter-model agreement, length/repetition.
-   If no preselected signal selects better than always-MoGloss on held-out videos, close
-   fusion. A real "across multiple held-out videos" experiment needs new labelled videos
-   first; the oracle table above is not that evidence.
+   If no preselected signal selects better than always-MoGloss on held-out videos, that
+   closes only **in-domain** (H2S) fusion — H2S is stacked for MoGloss (45 vs 15 span wins,
+   in-domain). It does not settle the out-of-domain question, and CSK (one video) cannot
+   either. The real bottleneck is **multi-video out-of-domain evaluation**: more independent
+   captioned ASL videos beyond CSK. The oracle table above is not that evidence.
 2. **Bounded SHuBERT adapter** — only with a stated compute envelope and a different
    hypothesis from the failed GRPO run; first needs SHuBERT's own baseline on the full
    H2S test (same paired full-test comparison MoGloss has), plus CSK and none/shuffle/zero.
