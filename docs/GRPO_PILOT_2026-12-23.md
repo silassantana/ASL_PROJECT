@@ -94,3 +94,21 @@ generalize: the full 2,342-clip test is significantly negative on B4 and
 it is not better. Keep `all_data.pt` as the app default; do not spend the
 continuation budget. Any future GRPO attempt needs stronger validation and a
 different reward/optimization hypothesis rather than simply more steps.
+
+## Follow-up: paired `all-MiniLM-L6-v2` semantic cosine check (arch 940MX, 45.1 s)
+
+Checked whether `step200` traded BLEU-4 for its primary semantic reward across
+all `2,342/2,342` official How2Sign test clips (`0` reference mismatches,
+`1,723/2,342` identical predictions, `5,000` bootstrap resamples, seed `42`):
+
+| Metric | `all_data.pt` base | GRPO `step200` | Delta / CI |
+|---|---:|---:|---|
+| `all-MiniLM-L6-v2` cosine | **0.36281** | 0.36255 | **−0.00026** (`[−0.00238, +0.00189]`, `p(Δ>0)=0.40`) |
+| Wins / losses / ties | 313 | 305 | 1,724 ties |
+| `3×` repeat loops | **14** | 17 | +3 |
+| Length ratio | 1.0411 | 1.0346 | flat |
+| Unique predictions | 2,256 | 2,256 | identical |
+
+GRPO `step200` did **not** improve even its own primary semantic reward on the
+full test set. Artifact: `arch:/home/silass/asl_data/minilm_check/result.json`.
+GRPO on `all_data.pt` with this reward is cleanly closed.
