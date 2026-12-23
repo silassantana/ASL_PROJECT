@@ -42,7 +42,8 @@
       "https://huggingface.co/api/models?search=SHuBERT&limit=100 -> only ShesterG/SHuBERT (other hits are unrelated speech S-HuBERT models)",
       "https://api.github.com/repos/ShesterG/SHuBERT/contents/ and /releases -> no weights and no releases",
       "https://huggingface.co/spaces/ShesterG/TTIC-SHuBERT-ASLVideo-to-EnglishText/raw/main/app.py -> shubert_model_path = checkpoint_836_400000.pt (pretrained encoder) and slt_model_checkpoint = checkpoint-11625",
-      "https://drive.google.com/drive/folders/1aOZEkENp2B-5sRq5F67dYsirnHwsFjKV (SHuBERT_ckpts) HTML -> checkpoint_836_400000 present; no checkpoint-184000 filename, no checkpoint-11625 filename"
+      "https://drive.google.com/drive/folders/1aOZEkENp2B-5sRq5F67dYsirnHwsFjKV (SHuBERT_ckpts) HTML -> checkpoint_836_400000 present; no checkpoint-184000 filename, no checkpoint-11625 filename",
+      "http://shubert.pals.ttic.edu/ (project site) -> links only Paper, Code and Demo; no checkpoint download links"
     ],
     "conclusion": "checkpoint-184000 is referenced only as config._name_or_path (a private /share/data path). It is not published in the model repo, the Space, GitHub releases, or the authors' linked Drive folder. The only other published checkpoint is checkpoint_836_400000.pt, which the Space loads as the SHuBERT encoder (not a translation checkpoint). No 184000 evaluation was possible."
   },

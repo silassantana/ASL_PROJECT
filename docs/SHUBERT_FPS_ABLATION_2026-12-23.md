@@ -110,6 +110,7 @@ BLEU-4 29.97). Checked on 2026-12-23:
 - Hugging Face model search for `SHuBERT`: only `ShesterG/SHuBERT` (other hits are unrelated
   speech S-HuBERT models).
 - GitHub `ShesterG/SHuBERT`: no weights in the repo, no releases.
+- Project site `shubert.pals.ttic.edu`: links only Paper, Code and Demo; no checkpoint download links.
 - The Space `TTIC-SHuBERT-ASLVideo-to-EnglishText/app.py` loads
   `checkpoint_836_400000.pt` as **`shubert_model_path`** (the pretrained SHuBERT encoder)
   and `checkpoint-11625` as the SLT translation model. `checkpoint_836_400000.pt` is therefore
