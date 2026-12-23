@@ -80,8 +80,9 @@ Per-video H2S 5-val B4 (mixed, n per video in brackets):
 
 ### Reading
 
-- **There is no systematic collapse at 12 fps.** On these sets B4 changes by +0.77 (H2S)
-  and −0.29 (CSK); both paired-bootstrap CIs include zero. The per-video direction flips
+- **No systematic collapse appeared under 24→12 fps frame-drop.** On these sets B4 changes
+  by +0.77 (H2S) and −0.29 (CSK); both paired-bootstrap CIs include zero. (Scope limitation
+  above: this is not a fresh 12 fps MediaPipe pass.) The per-video direction flips
   (tennis loses 7.9 B4, `Eh2AVkAQsxI` gains 5.1) — small-n noise dominates.
 - WER is lower for 12 fps on both sets, but the CSK lenR falls from `0.848` to `0.683`
   (shorter outputs) and unique CSK predictions drop `156 → 152`, so the CSK WER "gain" is
