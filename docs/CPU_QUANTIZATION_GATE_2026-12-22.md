@@ -161,3 +161,16 @@ The full **2,342-clip** H2S int8 test is running detached on the local CPU
 (`D:\asl_data\mogloss_full_test_quant_eval.py` / `.jsonl` checkpoint); the CSK result
 above is the completed out-of-domain check. Full-test verification must finish
 before calling int8 verified for release.
+
+### Trust record for the pre-quantized checkpoint
+
+- File: `D:\asl_checkpoints\mogloss_cpu_int8\all_data_perchannel_int8.pt`
+  (0.74 GB). Sidecar: `all_data_perchannel_int8.pt.sha256` next to it and on
+  Drive at `ASL_PROJECT_Colab/mogloss_cpu_quantization_2026-12-22/`.
+- **SHA-256:** `24d0d2e8526ba2f38ae34fe7f2f2a4a276b995fc8255e29c9ac7df0e167f2f23`
+- The pre-quantized artifact is a pickled full `nn.Module` and is loaded with
+  `torch.load(weights_only=False)`. **Only load trusted copies**, and verify
+  the hash before loading any shared/downloaded copy:
+  `Get-FileHash -Algorithm SHA256 <path>`.
+- Load weights remain MoGloss CC-BY-NC-4.0 (Track A, non-commercial); the
+  pickled wrapper does not change the upstream license.
