@@ -36,7 +36,10 @@ python scripts/local_app.py \
 
 ## What the UI does
 
-- Accepts an uploaded video (short clips, one signer, good lighting).
+- Accepts an uploaded video file through a plain file picker (no browser video
+  preview required); short clips, one signer, good lighting. This avoids
+  Chrome's rejection of some valid CPU-decodable codecs: the How2Sign 360p
+  validation clips are MPEG-4 Part 2 (`mp4v`), which the browser cannot play.
 - Rejects clips over the preview duration limit before starting work.
 - CPU int8 is the default precision; FP32 is a toggle.
 - `mean_token_prob ≥ 0.45` default: low-confidence segments get a
@@ -70,6 +73,10 @@ python scripts/local_app.py \
   generic error. The app now rejects that clip immediately with a clear
   duration message; a unit test covers the guard. Use a clip of at most 120 s
   (under 60 s is faster).
+- A second UI attempt used the How2Sign 360p validation clips (`mp4v`): Chrome
+  showed **“Video not playable”** before any translation. The uploader is now
+  a file picker, so this browser-only preview limitation no longer blocks the
+  pipeline. The 154 s clip (`_7uBzSGPQis...`) is still above the 120 s limit.
 - End-to-end app call with the pre-quantized checkpoint on a 76 s How2Sign
   validation clip (`DwlVtUKfv3s-5-rgb_front.mp4`): **13 segments**, one flagged
   `[uncertain]` (`p=0.394 < 0.45`), SRT and JSON produced. Wall time **252.6 s**,

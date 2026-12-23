@@ -219,7 +219,10 @@ def build_demo(
         gr.Markdown(SAFETY)
         with gr.Row():
             with gr.Column(scale=1):
-                video = gr.Video(sources=["upload"], label="Upload a short ASL clip (one signer, good light)")
+                video = gr.File(
+                    file_count="single", file_types=["video"],
+                    label="Upload a short ASL clip (one signer; browser preview not required)",
+                )
                 precision = gr.Radio(
                     [("CPU int8 — lower memory", "int8"), ("FP32 — best quality", "fp32")],
                     value="int8", label="Model precision",
@@ -233,7 +236,11 @@ def build_demo(
                     smart_seg = gr.Checkbox(value=False, label="Pause-based segmentation (experimental)")
                 button = gr.Button("Translate locally", variant="primary")
                 limit = f"{max_clip_seconds:.0f}s" if max_clip_seconds > 0 else "no limit"
-                gr.Markdown(f"**Preview limit: {limit}**. Under ~60 s is fastest; trim longer videos first.")
+                gr.Markdown(
+                    f"**Preview limit: {limit}**. Under ~60 s is fastest; trim longer videos first. "
+                    "Some codecs (e.g. MPEG-4 Part 2) cannot preview in the browser; the file "
+                    "picker still accepts them and OpenCV decodes them locally."
+                )
             with gr.Column(scale=1):
                 status = gr.Markdown("Upload a clip and press **Translate locally**.")
                 transcript = gr.Textbox(label="Transcript with timestamps", lines=14, interactive=False)
