@@ -73,13 +73,14 @@ quantization, not the default.
 
 ## Verdict and next checks
 
-- **Pass, conditionally:** per-channel dynamic int8 reduces RSS ~40%, runs
-  ~1.7× faster on the alternating benchmark, and preserves None≫shuffle≈zero
-  grounding. Quality is close-to-sufficient but not fully established.
-- **Still needed before shipping:** the full 2,342-clip H2S test in int8 (not
-  just a 100-clip subset), CSK 156 spans, a true laptop (not 8-core desktop),
-  and packaging/loading the quantized weights so inference does not pay the
-  12–14 s conversion on every run.
+- **Pass with a measured quality cost:** per-channel dynamic int8 reduces RSS
+  ~40%, runs ~1.7× faster on the alternating benchmark, and preserves
+  None≫shuffle≈zero grounding. Full H2S test: B4 10.57 vs fp32 11.16 (Δ −0.58,
+  95% CI −0.89..−0.30); CSK: 4.18 vs 4.39. That is a real but modest cost, not
+  identity.
+- **Gate now complete:** full 2,342-clip H2S test and CSK 156 spans done; a
+  pre-quantized checkpoint (0.74 GB) removes repeated conversion. Remaining:
+  a true laptop benchmark and community evaluation.
 - Keep fp32 as the quality reference; use per-channel int8 as the CPU /
   memory-constrained option. All MoGloss-derived weights remain CC-BY-NC-4.0
   (Track A, non-commercial).
@@ -155,12 +156,28 @@ tested separately). Selective runs were sequential and not used for timing.
 Beam 1 is ~25% faster than beam 4 with a modest B4 drop on this subset; beam 2
 did not improve. Keep beam 4 as the quality default until the full-test result.
 
-### Pending
+### Full H2S test — 2,342 clips, beam 4 (completed 2026-12-23)
 
-The full **2,342-clip** H2S int8 test is running detached on the local CPU
-(`D:\asl_data\mogloss_full_test_quant_eval.py` / `.jsonl` checkpoint); the CSK result
-above is the completed out-of-domain check. Full-test verification must finish
-before calling int8 verified for release.
+Matched decoding: `max_new_tokens=64`, `no_repeat_ngram_size=0`,
+`repetition_penalty=1.0`, no quote cleanup. All 2,342 clips are present in both
+runs; references match.
+
+| | fp32 | per-channel int8 |
+|---|---:|---:|
+| Norm BLEU-4 | **11.16** | 10.57 |
+| Norm BLEU-1 | **30.40** | 30.01 |
+| WER | **96.64%** | 97.52% |
+| unique | 2,254 | 2,266 |
+
+Paired clip bootstrap (1,000 resamples, seed 42): mean B4 difference
+**−0.58**, 95% CI **−0.89..−0.30**. The small quality cost is statistically
+real; this supersedes the inconclusive 100-clip subset CI. int8 remains a good
+opt-in CPU / memory-constrained mode, while fp32 remains the quality default.
+
+Artifacts: `D:\asl_data\mogloss_full_test_int8.json` (and `.jsonl`),
+`D:\asl_data\mogloss_full_test_int8_bootstrap.json`,
+`D:\asl_data\mogloss_full_test_quant_eval.py`,
+`D:\asl_data\mogloss_full_test_bootstrap.py`.
 
 ### Trust record for the pre-quantized checkpoint
 
