@@ -69,6 +69,7 @@ is CC BY-NC 4.0 research-only). However, we now have:
   - `shuffle`: BLEU-4 `1.98`, WER `149.8%`, Stream B4 `4.30`
   - `zero`: BLEU-4 `0.86`, WER `99.3%`, **`15/63`** unique, Stream B4 `1.07`
   - Per-video `none` BLEU-4 spanned `6.17` (posture) to **`29.47`** (tennis, `WER 53.3%`). See [docs/GROUNDING_RESULTS_2026-12-22.md](docs/GROUNDING_RESULTS_2026-12-22.md).
+- **Segmentation A/B on the 5-video val set (2026-12-23, CPU, no retraining):** same cached RTMPose features + oracle-matched decode, 63 references. Stream B4 / stream WER: fixed6 `17.23`/`96.78%`; fixed12 `18.50`/`87.04%`; fixed16 `19.45`/`84.39%`; smart10 `17.26`/`92.65%`; **smart20 `21.13`/`82.99%`**; oracle reference spans `19.72`/`72.75%`. smart20 is the best candidate vs current fixed6, but still 10.2 pts worse WER than oracle; app default not flipped yet because A/B used fp32 + oracle decode + no confidence gating. See [docs/SEGMENTATION_AB_2026-12-23.md](docs/SEGMENTATION_AB_2026-12-23.md).
 - **Full official How2Sign `test` split (`all_data.pt`, `2,342/2,342` clips, `0/2,342` video-ID overlap across all Setting B splits — external-checkpoint evaluations now frozen):**
   - **`none`**: norm BLEU-4 **`11.16`** (B1 `30.40`, WER `96.64%`), **`sacreBLEU-13a` `10.38`** (Setting B; same ballpark as paper's `9.79` Setting A, not apples-to-apples), `2,254/2,342` unique. Trails re-scored `Uni-Sign` pose-only (`14.94` norm BLEU-4).
   - `shuffle`: norm BLEU-4 `1.11` (WER `159.81%`, `13a` `1.04`)
