@@ -196,3 +196,15 @@ def test_quantized_cpu_roundtrip_and_fastpath_restore(tmp_path):
     assert loaded._quantized_encoder is True
     out2 = translate_features(loaded, tok, feats, "cpu", num_beams=1, max_new_tokens=4)
     assert out2 == out
+
+    # load_mogloss_translator auto-detects the saved quantized format too.
+    orig_auto = transformers.AutoTokenizer.from_pretrained
+    transformers.AutoTokenizer.from_pretrained = lambda *a, **k: _DummyTokenizer()
+    try:
+        from mogloss_translator import load_mogloss_translator
+        loaded2, tok2, cfg2 = load_mogloss_translator(path, "cpu", quantize=True)
+    finally:
+        transformers.AutoTokenizer.from_pretrained = orig_auto
+    assert cfg2 == {"d": 16}
+    assert loaded2._quantized_encoder is True
+    assert translate_features(loaded2, tok2, feats, "cpu", num_beams=1, max_new_tokens=4) == out

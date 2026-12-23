@@ -69,6 +69,14 @@ question-based checks like `SLU-2K`, `arXiv:2606.03788`) and structured
 evaluation with Deaf ASL signers, including clear UX limits (never presenting
 model outputs as medical/legal/emergency interpreting) and full attribution.
 
+**Started 2026-12-23 (not complete):** added a one-command CPU-only file-drop
+app ([scripts/local_app.py](../scripts/local_app.py),
+[docs/LOCAL_CPU_APP_2026-12-23.md](LOCAL_CPU_APP_2026-12-23.md)) with confidence
+prompts, story-leak flags, SRT export and safety/licence notices, plus a draft
+[Deaf-signer feedback kit](SIGNER_FEEDBACK_KIT_2026-12-23.md) and response
+template. **No signer sessions have been conducted yet**; semantic metrics are
+still future work.
+
 ### 4. Legacy / completed items from 2026-11–12
 - **Pretrained encoder loading in `train_seq2seq.py`:** done (with `conv_kernel=8` alignment and segment-H5 support in `train_temporal_encoder.py`).
 - **Trimming always-zero dims (351 dead dims):** done in `pose_features.py` (1,408-d canonical) and superseded for live inference by `rtmpose_features.py` (`207`-d).

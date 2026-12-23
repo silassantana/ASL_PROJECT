@@ -68,6 +68,12 @@ dev = [
     "sacrebleu>=2.4",
     "jiwer>=3.0",
 ]
+# Local file-drop web UI (use with rtmpose: pip install -e ".[rtmpose,app]").
+app = [
+    "gradio>=6,<7",
+    "numpy<2",      # keep the MediaPipe extra's numpy constraint satisfied
+    "pandas<3",     # pandas 3.x requires numpy >=2
+]
 
 [project.urls]
 Repository = "https://github.com/silassantana/ASL_PROJECT"

@@ -1,0 +1,1 @@
+participant_id,clip_id,source,condition,confidence_shown,meaning_0_3,hallucination_yes_no,hallucination_text,missing_or_wrong_text,risk_if_relied_on_1_5,confidence_badge_helpful_yes_no_unsure,useful_for_rough_preview_1_5,notes

@@ -324,6 +324,18 @@ def load_mogloss_translator(
     if quantize and torch.device(device).type != "cpu":
         raise ValueError("quantize=True requires a CPU device (dynamic int8 is CPU-only)")
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    if isinstance(ckpt, dict) and ckpt.get("format") == _QUANTIZED_FORMAT:
+        if torch.device(device).type != "cpu":
+            raise ValueError("quantized MoGloss checkpoints are CPU-only")
+        qmodel = ckpt.get("model")
+        if not isinstance(qmodel, MoGlossTranslator):
+            raise TypeError("quantized checkpoint does not contain a MoGlossTranslator")
+        qmodel.to("cpu").eval()
+        qmodel._quantized_encoder = _has_quantized_linear(qmodel.enc)
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(ckpt.get("t5_name", t5_name))
+        return qmodel, tokenizer, ckpt.get("config", {})
     if not isinstance(ckpt, dict) or "model" not in ckpt or "config" not in ckpt:
         raise ValueError(f"{path} is not a MoGloss checkpoint (expected 'model' and 'config')")
     cfg = ckpt["config"]

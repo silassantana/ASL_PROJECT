@@ -126,12 +126,24 @@ python scripts/translate_long_video.py \
   --output-prefix outputs/transcript
 # Add --cpu-quantize for opt-in per-channel int8 CPU inference (fp32 remains default).
 
+# One-command local file-drop app (CPU-only; optional Gradio UI)
+pip install -e ".[rtmpose,app]"
+python scripts/local_app.py \
+  --checkpoint checkpoints/mogloss/weights/mogloss/setting_b/translation/mmm_joint/all_data.pt \
+  --prebuilt-int8 checkpoints/mogloss_cpu_int8/all_data_perchannel_int8.pt
+
 # Live webcam demo (SPACE = record/translate, z = zero-input sanity check)
 python scripts/live_translator_demo.py \
   --checkpoint checkpoints/mogloss/weights/mogloss/setting_b/translation/mmm_joint/all_data.pt
 ```
 
 All outputs are experimental research results — verify accuracy with Deaf signers and do not use for medical/legal interpreting.
+
+The local app has a confidence slider (default `0.45`, producing `[uncertain]`
+prefixes), story-leak flagging, quote cleanup, and an SRT download. It binds to
+localhost, creates no share link, and shows research-preview/safety/licence
+notices in the UI. See [docs/LOCAL_CPU_APP_2026-12-23.md](docs/LOCAL_CPU_APP_2026-12-23.md)
+and the [Deaf-signer feedback kit](docs/SIGNER_FEEDBACK_KIT_2026-12-23.md).
 
 ### Current data path: How2Sign (in-repo training)
 
@@ -219,7 +231,8 @@ meaningless. No trained translator is included.
 | `train_seq2seq.py`, `asl_metrics.py` | Landmark → English baseline, evaluation metrics and checkpoint contract |
 | `scripts/` | Video/long-video/webcam translators, evaluator, order-swap control, CPU smoke test |
 | `modal_baseline.py` | Optional Modal launcher for the baseline (requires explicit compute budget) |
-| `tests/`, `.github/workflows/ci.yml` | CPU tests (100 passing) and CI |
+| `tests/`, `.github/workflows/ci.yml` | CPU tests (105 passing) and CI |
+| `scripts/local_app.py`, `docs/LOCAL_CPU_APP_2026-12-23.md` | One-command local Gradio file-drop app (CPU-only; research preview) |
 | `docs/GROUNDING_RESULTS_2026-12-22.md` | 270-video contrastive & `pose2t5` grounding results + live Uni-Sign / MoGloss comparison |
 | `docs/FAILED_APPROACHES.md` | What failed before the revival and why |
 | `docs/MOGLOSS_NAME_PILOT.md` | Shelved MoGloss/How2Sign name-selection pilot (null corrected v2 retrain) |
