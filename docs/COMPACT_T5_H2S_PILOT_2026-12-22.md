@@ -80,9 +80,17 @@ CPU student likely needs YouTube-ASL and/or teacher distillation from MoGloss.
   in-domain teacher-vs-captions numbers, not student results.
 - Teacher JSONL: `D:\asl_data\distill_yt_pilot\teacher_pilot20k.jsonl` (local,
   also backed up to `gdrive:ASL_PROJECT_Colab/distill_yt_pilot/`).
-- Started an 8-epoch compact student on the teacher labels (`train_compact_yt.py
-  --targets teacher`, 20k train / 572 held-out val). Epoch-1 val: B4 0.013
-  after 287 s. A matched human-caption control run is planned next.
-- Next: finish teacher-labelled run; run the human-caption control; evaluate
-  both on held-out YT val and the How2Sign 250 val / 2,342 test; also evaluate
-  the H2S-only best checkpoint on the full test (not done yet).
+- Completed an 8-epoch compact student on the teacher labels (`train_compact_yt.py
+  --targets teacher`, 20k train / 572 held-out val). Val BLEU-4 by epoch:
+  **0.013, 0.121, 0.037, 0.063, 0.019, 0.095, 0.073, 0.075**; best is epoch 2
+  (B1 3.86, WER 103.4%). The run did not show a useful upward trend at this
+  scale. This is a negative pilot result, not a reason to keep spending T4
+  hours blindly.
+- T4 was stopped after the run; artifacts backed up at
+  `D:\asl_data\distill_yt_pilot\backup\` (H5s, H2S/teacher-student best
+  checkpoints, logs, metrics). Google Drive has the YT pilot H5 and teacher
+  JSONL at `gdrive:ASL_PROJECT_Colab/distill_yt_pilot/`.
+- Next: run the matched human-caption YT control to separate "teacher labels
+  are hard" from "20k/8 epochs is too little", and evaluate the H2S-only best
+  checkpoint on the full 2,342 test. Do not launch a longer training run until
+  that control is checked.
