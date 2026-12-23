@@ -1,7 +1,8 @@
 # Bounded multi-domain GRPO pilot on Colab T4 — 2026-12-23
 
-**Status:** completed, T4 session stopped, no active Colab session.
-This is a small exploratory pilot; it does **not** change the app default.
+**Status:** completed, T4 sessions stopped, no active Colab session.
+The val-set signal did **not** survive the full H2S test; this does **not**
+change the app default.
 
 ## Setup
 
@@ -51,6 +52,24 @@ token-normalized `log pθ − log p_ref`, averaged over the two domains.
 
 The ordering `none > shuffle > zero` survives training on all three sets.
 
+## Full H2S test gate (step200) — FAILED
+
+All 2,342 official test clips, the same H5 test features, fp32 weights with
+`bfloat16` autocast, beam 4, max 64, no repetition penalty. Baseline is the
+frozen `all_data` fp32 prediction file used for the 11.16 benchmark; the
+adapter used the step200 nested `trained/` adapter.
+
+| System | B4 | WER |
+|---|---:|---:|
+| all_data fp32 baseline | **11.156** | **96.64%** |
+| step200 LoRA adapter | 10.916 | 97.39% |
+| delta | **−0.240** | **+0.76 pp** |
+
+Paired bootstrap over 2,342 clips (1,000 resamples, seed 42): mean ΔB4
+**−0.238**, 95% CI **[−0.444, −0.031]**, p(Δ > 0) = **0.01**. The val-set
+gain was small-sample noise, not a general improvement. **Do not promote
+step200 and do not launch the 600–800 step continuation.** T4 stopped.
+
 ## Execution notes
 
 - During the continuation, PEFT saved the trained second adapter in a nested
@@ -69,8 +88,9 @@ The ordering `none > shuffle > zero` survives training on all three sets.
 
 ## Verdict
 
-This is a modest positive signal for multi-domain semantic-reward LoRA: step200
-passes the H2S + CSK B4 gate with grounding intact, while YT B4 rises but YT
-WER edges up. It is not enough to promote an adapter to the app: confirm on the
-full 2,342-clip H2S test, replicate with another seed / longer run, and fix the
-checkpoint loader convention first. Keep `all_data.pt` as the app default.
+The validation-set gains (step200: H2S +0.40 B4, CSK +0.085, YT +0.27) did not
+generalize: the full 2,342-clip test is significantly negative on B4 and
+0.76 pp worse on WER. Grounding survives, so the adapter is not chaotic, but
+it is not better. Keep `all_data.pt` as the app default; do not spend the
+continuation budget. Any future GRPO attempt needs stronger validation and a
+different reward/optimization hypothesis rather than simply more steps.
